@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+*.pyc
+
+.env
+.env.*
+
+backend/uploaded_files/
+backend/chroma_db/
+backend/generated_pdfs/
+backend/database/
+
+node_modules/
+dist/
