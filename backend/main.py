@@ -2,15 +2,23 @@
 import os
 import shutil
 import uuid
+import hashlib
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from pydantic import BaseModel
 
-from services.database_service import save_document
+from services.database_service import (
+    save_document,
+    get_all_documents,
+    get_document_by_hash,
+    delete_document
+)
+
 from services.document_processor import (
     extract_text_from_pdf,
     split_text_into_chunks
 )
+
 from services.vector_service import store_chunks, search_chunks
 from services.gemini_service import ask_gemini
 
@@ -21,7 +29,9 @@ app = FastAPI(
     version="1.0"
 )
 
-UPLOAD_DIR = "backend/uploaded_files"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploaded_files")
+
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
@@ -43,15 +53,24 @@ async def upload_document(file: UploadFile = File(...)):
             detail="Only PDF files are allowed"
         )
 
-    safe_filename = (
-        f"{uuid.uuid4()}_{os.path.basename(file.filename)}"
-    )
-
+    safe_filename = f"{uuid.uuid4()}_{os.path.basename(file.filename)}"
     file_path = os.path.join(UPLOAD_DIR, safe_filename)
 
     try:
+        file_content = await file.read()
+        file_hash = hashlib.sha256(file_content).hexdigest()
+
+        existing = get_document_by_hash(file_hash)
+
+        if existing:
+            return {
+                "message": "This PDF is already uploaded!",
+                "filename": existing["filename"],
+                "duplicate": True
+            }
+
         with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            buffer.write(file_content)
 
         pages = extract_text_from_pdf(file_path)
         total_chunks = 0
@@ -63,19 +82,24 @@ async def upload_document(file: UploadFile = File(...)):
             if chunks:
                 store_chunks(
                     chunks,
-                    f"{safe_filename}_page_{page['page']}"
+                    file.filename,
+                    page["page"]
                 )
 
-        save_document(file.filename, file_path)
+        save_document(file.filename, file_path, file_hash)
 
         return {
             "message": "PDF uploaded successfully!",
             "filename": file.filename,
             "pages_processed": len(pages),
-            "chunks_created": total_chunks
+            "chunks_created": total_chunks,
+            "duplicate": False
         }
 
     except Exception as error:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+
         raise HTTPException(
             status_code=500,
             detail=str(error)
@@ -83,6 +107,29 @@ async def upload_document(file: UploadFile = File(...)):
 
     finally:
         await file.close()
+
+
+@app.get("/documents")
+def list_documents():
+    return {
+        "documents": get_all_documents()
+    }
+
+
+@app.delete("/documents/{document_id}")
+def remove_document(document_id: int):
+
+    success = delete_document(document_id)
+
+    if not success:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found"
+        )
+
+    return {
+        "message": "Document deleted successfully!"
+    }
 
 
 @app.post("/ask")
@@ -93,7 +140,8 @@ def ask_question(request: AskRequest):
 
         if not results:
             return {
-                "answer": "No matching information was found in your uploaded documents.",
+                "question": request.question,
+                "answer": "No matching information was found.",
                 "sources": []
             }
 
@@ -101,14 +149,15 @@ def ask_question(request: AskRequest):
             result["text"] for result in results
         )
 
-        answer = ask_gemini(
-            request.question,
-            context
-        )
+        answer = ask_gemini(request.question, context)
 
-        sources = list(set(
-            result["document"] for result in results
-        ))
+        sources = [
+            {
+                "document": result["document"],
+                "page": result["page"]
+            }
+            for result in results
+        ]
 
         return {
             "question": request.question,
