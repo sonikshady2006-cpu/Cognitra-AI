@@ -1,0 +1,250 @@
+.chat-page {
+  max-width: 1100px;
+  margin: auto;
+  min-height: calc(100vh - 120px);
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 25px;
+}
+
+.chat-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #8969df;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.chat-heading h1 {
+  font-size: 29px;
+  color: #302747;
+  margin-top: 10px;
+}
+
+.chat-heading p {
+  color: #958da2;
+  font-size: 12px;
+  margin-top: 7px;
+}
+
+.new-chat-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 15px;
+  background: white;
+  border: 1px solid #e9e2f5;
+  color: #7958d5;
+  border-radius: 9px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.chat-window {
+  flex: 1;
+  min-height: 420px;
+  background: white;
+  border: 1px solid #eeeaf5;
+  border-radius: 16px;
+  padding: 30px;
+  box-shadow: 0 5px 20px #44316a08;
+}
+
+.chat-welcome {
+  max-width: 650px;
+  margin: 55px auto;
+  text-align: center;
+}
+
+.chat-logo {
+  width: 65px;
+  height: 65px;
+  display: grid;
+  place-items: center;
+  margin: auto;
+  color: white;
+  background: linear-gradient(135deg, #7955df, #a68af0);
+  border-radius: 20px;
+  box-shadow: 0 8px 25px #8768e840;
+}
+
+.chat-welcome h2 {
+  color: #352b4d;
+  font-size: 23px;
+  margin-top: 22px;
+}
+
+.chat-welcome > p {
+  color: #9991a7;
+  font-size: 12px;
+  margin-top: 10px;
+  line-height: 1.7;
+}
+
+.suggestion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-top: 30px;
+}
+
+.suggestion-grid button {
+  background: #faf8ff;
+  border: 1px solid #eee8fa;
+  color: #695a85;
+  padding: 16px;
+  border-radius: 11px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: .2s;
+}
+
+.suggestion-grid button:hover {
+  background: #f0eaff;
+  color: #7955df;
+}
+
+.messages-list {
+  display: flex;
+  flex-direction: column;
+  gap: 25px;
+}
+
+.message {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.message-avatar {
+  width: 37px;
+  height: 37px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: #eee8ff;
+  color: #805bdb;
+}
+
+.message.user .message-avatar {
+  background: #eaf2ff;
+  color: #5488d2;
+}
+
+.message-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.message-content strong {
+  color: #443957;
+  font-size: 12px;
+}
+
+.message-content p {
+  color: #716980;
+  font-size: 13px;
+  line-height: 1.8;
+  margin-top: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.error-text {
+  color: #c05b68 !important;
+}
+
+.typing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #8969df !important;
+}
+
+.chat-input-area {
+  margin-top: 20px;
+}
+
+.chat-input-box {
+  background: white;
+  border: 1px solid #e9e2f5;
+  border-radius: 14px;
+  padding: 15px;
+  box-shadow: 0 5px 20px #44316a08;
+}
+
+.chat-input-box textarea {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: vertical;
+  min-height: 55px;
+  color: #443957;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.chat-input-box textarea::placeholder {
+  color: #aaa2b3;
+}
+
+.input-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid #f0edf5;
+  padding-top: 12px;
+}
+
+.input-bottom span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: #a098ac;
+  font-size: 10px;
+}
+
+.send-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  color: white;
+  background: #805cde;
+  cursor: pointer;
+}
+
+.send-button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.chat-disclaimer {
+  text-align: center;
+  color: #aaa2b3;
+  font-size: 10px;
+  margin-top: 12px;
+}
+
+@media (max-width: 600px) {
+  .chat-heading h1 { font-size: 23px; }
+  .chat-window { padding: 17px; }
+  .chat-welcome { margin: 35px auto; }
+  .suggestion-grid { grid-template-columns: 1fr; }
+  .new-chat-button { padding: 9px; font-size: 10px; }
+}
