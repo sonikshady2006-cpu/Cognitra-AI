@@ -1,10 +1,10 @@
 
 import os
-import shutil
 import uuid
 import hashlib
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from services.database_service import (
@@ -27,6 +27,20 @@ app = FastAPI(
     title="Cognitra AI",
     description="AI-Powered Digital Memory Assistant",
     version="1.0"
+)
+
+# Allow the React frontend to communicate with FastAPI
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -53,7 +67,9 @@ async def upload_document(file: UploadFile = File(...)):
             detail="Only PDF files are allowed"
         )
 
-    safe_filename = f"{uuid.uuid4()}_{os.path.basename(file.filename)}"
+    safe_filename = (
+        f"{uuid.uuid4()}_{os.path.basename(file.filename)}"
+    )
     file_path = os.path.join(UPLOAD_DIR, safe_filename)
 
     try:
