@@ -22,26 +22,45 @@ def extract_text_from_pdf(file_path):
     return pages
 
 
+
 def split_text_into_chunks(text, chunk_size=1000, overlap=200):
+
+    if chunk_size <= 0:
+        raise ValueError("Chunk size must be positive")
+
+    if overlap < 0 or overlap >= chunk_size:
+        raise ValueError("Overlap must be smaller than chunk size")
+
+    text = text.strip()
     chunks = []
 
-    paragraphs = [
-        p.strip() for p in text.split("\n")
-        if p.strip()
-    ]
+    start = 0
 
-    current_chunk = ""
+    while start < len(text):
 
-    for paragraph in paragraphs:
-        if len(current_chunk) + len(paragraph) <= chunk_size:
-            current_chunk += paragraph + "\n"
-        else:
-            if current_chunk:
-                chunks.append(current_chunk.strip())
+        end = min(start + chunk_size, len(text))
 
-            current_chunk = paragraph + "\n"
+        if end < len(text):
+            boundary = text.rfind(
+                "\n", start + chunk_size // 2, end
+            )
 
-    if current_chunk:
-        chunks.append(current_chunk.strip())
+            if boundary == -1:
+                boundary = text.rfind(
+                    " ", start + chunk_size // 2, end
+                )
+
+            if boundary > start:
+                end = boundary
+
+        chunk = text[start:end].strip()
+
+        if chunk:
+            chunks.append(chunk)
+
+        if end >= len(text):
+            break
+
+        start = max(start + 1, end - overlap)
 
     return chunks
