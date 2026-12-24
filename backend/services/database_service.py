@@ -101,31 +101,59 @@ def get_document_by_hash(file_hash):
     return dict(row) if row else None
 
 
+
+
+
 def delete_document(document_id):
     create_database()
 
     connection = sqlite3.connect(DATABASE_PATH)
+    connection.row_factory = sqlite3.Row
 
-    row = connection.execute(
-        "SELECT filename FROM documents WHERE id = ?",
-        (document_id,)
-    ).fetchone()
+    try:
+        row = connection.execute(
+            "SELECT filename, file_path FROM documents WHERE id = ?",
+            (document_id,)
+        ).fetchone()
 
-    if not row:
+        if not row:
+            return False
+
+        filename = row["filename"]
+        file_path = row["file_path"]
+
+        # Check whether document_chunks table exists
+        table_exists = connection.execute("""
+            SELECT name FROM sqlite_master
+            WHERE type = 'table' AND name = 'document_chunks'
+        """).fetchone()
+
+        # Delete associated chunks
+        if table_exists:
+            connection.execute(
+                "DELETE FROM document_chunks WHERE document_name = ?",
+                (filename,)
+            )
+
+        # Delete document record
+        connection.execute(
+            "DELETE FROM documents WHERE id = ?",
+            (document_id,)
+        )
+
+        connection.commit()
+
+        # Delete the actual PDF file
+        upload_dir = os.path.abspath(
+            os.path.join(BASE_DIR, "backend", "uploaded_files")
+        )
+        file_path = os.path.abspath(file_path)
+
+        if os.path.commonpath([upload_dir, file_path]) == upload_dir:
+            if os.path.isfile(file_path):
+                os.remove(file_path)
+
+        return True
+
+    finally:
         connection.close()
-        return False
-
-    connection.execute(
-        "DELETE FROM document_chunks WHERE document_name = ?",
-        (row[0],)
-    )
-
-    connection.execute(
-        "DELETE FROM documents WHERE id = ?",
-        (document_id,)
-    )
-
-    connection.commit()
-    connection.close()
-
-    return True
