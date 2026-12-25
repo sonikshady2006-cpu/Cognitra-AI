@@ -2,8 +2,14 @@
 import { useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import {
-  Upload, FileText, Search, Plus, Trash2,
-  CheckCircle, LoaderCircle, FolderOpen
+  Upload,
+  FileText,
+  Search,
+  Plus,
+  Trash2,
+  Download,
+  LoaderCircle,
+  FolderOpen
 } from 'lucide-react'
 import './Documents.css'
 
@@ -13,9 +19,12 @@ function Documents() {
   const [files, setFiles] = useState([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
+  const [downloadingId, setDownloadingId] = useState(null)
   const [error, setError] = useState('')
+
   const fileRef = useRef(null)
 
+  // Load uploaded documents
   const loadDocuments = async () => {
     try {
       const response = await axios.get(`${API}/documents`)
@@ -30,6 +39,7 @@ function Documents() {
     loadDocuments()
   }, [])
 
+  // Upload PDF
   const uploadFile = async (file) => {
     if (!file) return
 
@@ -55,25 +65,75 @@ function Documents() {
       )
     } finally {
       setLoading(false)
-      if (fileRef.current) fileRef.current.value = ''
+
+      if (fileRef.current) {
+        fileRef.current.value = ''
+      }
     }
   }
 
+  // Download PDF
+  const downloadFile = async (file) => {
+    setDownloadingId(file.id)
+    setError('')
+
+    try {
+      const response = await axios.get(
+        `${API}/documents/${file.id}/download`,
+        {
+          responseType: 'blob'
+        }
+      )
+
+      const blob = new Blob([response.data], {
+        type: 'application/pdf'
+      })
+
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+
+      link.href = url
+      link.download = file.filename || 'document.pdf'
+
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+
+      window.URL.revokeObjectURL(url)
+    } catch (err) {
+      setError('Unable to download PDF. Please try again.')
+    } finally {
+      setDownloadingId(null)
+    }
+  }
+
+  // Delete document
   const deleteFile = async (id) => {
+    const confirmed = window.confirm(
+      'Are you sure you want to delete this document?'
+    )
+
+    if (!confirmed) return
+
     try {
       await axios.delete(`${API}/documents/${id}`)
       await loadDocuments()
     } catch (err) {
-      setError(err.response?.data?.detail || 'Unable to delete document.')
+      setError(
+        err.response?.data?.detail ||
+        'Unable to delete document.'
+      )
     }
   }
 
+  // Search documents
   const filteredFiles = files.filter(file =>
-    file.filename.toLowerCase().includes(search.toLowerCase())
+    (file.filename || '').toLowerCase().includes(search.toLowerCase())
   )
 
   return (
     <div className="documents-page">
+
       <div className="documents-header">
         <div>
           <h1>My Documents</h1>
@@ -85,7 +145,12 @@ function Documents() {
           onClick={() => fileRef.current?.click()}
           disabled={loading}
         >
-          {loading ? <LoaderCircle size={18} /> : <Upload size={18} />}
+          {loading ? (
+            <LoaderCircle size={18} />
+          ) : (
+            <Upload size={18} />
+          )}
+
           {loading ? 'Uploading...' : 'Upload PDF'}
         </button>
 
@@ -98,11 +163,14 @@ function Documents() {
         />
       </div>
 
-      {error && <p className="error-message">{error}</p>}
+      {error && (
+        <p className="error-message">{error}</p>
+      )}
 
       <div className="documents-toolbar">
         <div className="search-box">
           <Search size={18} />
+
           <input
             type="text"
             placeholder="Search documents..."
@@ -113,33 +181,66 @@ function Documents() {
       </div>
 
       <div className="documents-list">
+
         {filteredFiles.length === 0 ? (
+
           <div className="empty-documents">
             <FolderOpen size={42} />
-            <h3>{files.length === 0 ? 'No documents yet' : 'No matching documents'}</h3>
+
+            <h3>
+              {files.length === 0
+                ? 'No documents yet'
+                : 'No matching documents'}
+            </h3>
+
             <p>Upload a PDF to get started.</p>
+
             <button onClick={() => fileRef.current?.click()}>
-              <Plus size={17} /> Add Document
+              <Plus size={17} />
+              Add Document
             </button>
           </div>
+
         ) : (
+
           filteredFiles.map(file => (
             <div className="managed-document" key={file.id}>
+
               <FileText size={25} />
+
               <div className="document-info">
                 <strong>{file.filename}</strong>
-                <span>{file.upload_date || 'Uploaded document'}</span>
+                <span>
+                  {file.upload_date || 'Uploaded document'}
+                </span>
               </div>
-              <CheckCircle size={19} />
+
               <button
+                type="button"
+                title="Download document"
+                onClick={() => downloadFile(file)}
+                disabled={downloadingId === file.id}
+              >
+                {downloadingId === file.id ? (
+                  <LoaderCircle size={19} />
+                ) : (
+                  <Download size={19} />
+                )}
+              </button>
+
+              <button
+                type="button"
                 title="Delete document"
                 onClick={() => deleteFile(file.id)}
               >
                 <Trash2 size={18} />
               </button>
+
             </div>
           ))
+
         )}
+
       </div>
     </div>
   )
