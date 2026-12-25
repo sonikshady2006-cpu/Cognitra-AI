@@ -1,3 +1,4 @@
+
 fastapi
 uvicorn[standard]
 python-multipart
@@ -9,3 +10,6 @@ sentence-transformers
 sqlalchemy
 reportlab
 pillow
+easyocr
+pymupdf
+numpy
