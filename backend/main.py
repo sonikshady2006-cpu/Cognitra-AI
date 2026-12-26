@@ -4,13 +4,20 @@ import uuid
 import hashlib
 import re
 import logging
+import secrets
+import bcrypt
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from services.database_service import (
+    register_user,
+    get_user_by_email,
+    save_user_session,
+    get_user_by_token,
+    delete_user_session,
     save_document,
     get_all_documents,
     get_document_by_hash,
@@ -69,6 +76,17 @@ MAX_UPLOAD_SIZE = 20 * 1024 * 1024
 # --------------------------------------------------
 # REQUEST MODELS
 # --------------------------------------------------
+
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=10000)
@@ -834,3 +852,62 @@ def ask_question(request: AskRequest):
             status_code=500,
             detail="Could not generate an answer. Please try again."
         )
+        
+@app.post("/register")
+def register(request: RegisterRequest):
+    existing_user = get_user_by_email(request.email)
+
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    password_hash = bcrypt.hashpw(
+        request.password.encode("utf-8"),
+        bcrypt.gensalt()
+    ).decode("utf-8")
+
+    register_user(request.name, request.email, password_hash)
+
+    return {"message": "Registration successful"}
+
+
+@app.post("/login")
+def login(request: LoginRequest):
+    user = get_user_by_email(request.email)
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    password_correct = bcrypt.checkpw(
+        request.password.encode("utf-8"),
+        user["password_hash"].encode("utf-8")
+    )
+
+    if not password_correct:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    token = secrets.token_urlsafe(32)
+    save_user_session(user["id"], token)
+
+    return {
+        "message": "Login successful",
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "name": user["name"],
+            "email": user["email"]
+        }
+    }
+
+
+@app.get("/auth/me")
+def get_current_user(authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    token = authorization.replace("Bearer ", "", 1)
+    user = get_user_by_token(token)
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid session")
+
+    return {"user": user}

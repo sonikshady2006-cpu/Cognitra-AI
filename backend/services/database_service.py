@@ -82,6 +82,30 @@ def create_database():
             )
         """)
 
+        # User accounts table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # User login sessions table
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                token TEXT NOT NULL UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id)
+                    REFERENCES users(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
         connection.commit()
 
     finally:
@@ -167,11 +191,6 @@ def get_document_by_hash(file_hash):
 
 
 def delete_document(document_id):
-    """
-    Permanently delete a document's database records
-    and its original PDF from the uploaded_files folder.
-    """
-
     create_database()
     connection = get_connection()
 
@@ -193,7 +212,6 @@ def delete_document(document_id):
         filename = row["filename"]
         file_path = row["file_path"]
 
-        # Delete document chunks if the table exists.
         table_exists = connection.execute(
             """
             SELECT name
@@ -212,7 +230,6 @@ def delete_document(document_id):
                 (filename,)
             )
 
-        # Delete document metadata.
         connection.execute(
             "DELETE FROM documents WHERE id = ?",
             (document_id,)
@@ -227,7 +244,6 @@ def delete_document(document_id):
     finally:
         connection.close()
 
-    # Delete the original PDF only if it is inside uploaded_files.
     if file_path:
         absolute_file_path = os.path.abspath(file_path)
 
@@ -241,8 +257,6 @@ def delete_document(document_id):
                 os.remove(absolute_file_path)
 
         except OSError:
-            # Database records are deleted, but the file
-            # could not be removed from disk.
             raise
 
     return True
@@ -373,6 +387,104 @@ def delete_conversation(conversation_id):
         connection.commit()
 
         return cursor.rowcount > 0
+
+    finally:
+        connection.close()
+
+# ---------------- USER AUTHENTICATION FUNCTIONS ----------------
+
+def register_user(name, email, password_hash):
+    create_database()
+    connection = get_connection()
+
+    try:
+        cursor = connection.execute(
+            """
+            INSERT INTO users (name, email, password_hash)
+            VALUES (?, ?, ?)
+            """,
+            (name, email.lower().strip(), password_hash)
+        )
+
+        connection.commit()
+        return cursor.lastrowid
+
+    finally:
+        connection.close()
+
+
+def get_user_by_email(email):
+    create_database()
+    connection = get_connection()
+
+    try:
+        row = connection.execute(
+            """
+            SELECT id, name, email, password_hash
+            FROM users
+            WHERE email = ?
+            """,
+            (email.lower().strip(),)
+        ).fetchone()
+
+        return dict(row) if row else None
+
+    finally:
+        connection.close()
+
+
+def save_user_session(user_id, token):
+    create_database()
+    connection = get_connection()
+
+    try:
+        connection.execute(
+            """
+            INSERT INTO user_sessions (user_id, token)
+            VALUES (?, ?)
+            """,
+            (user_id, token)
+        )
+
+        connection.commit()
+
+    finally:
+        connection.close()
+
+
+def get_user_by_token(token):
+    create_database()
+    connection = get_connection()
+
+    try:
+        row = connection.execute(
+            """
+            SELECT users.id, users.name, users.email
+            FROM users
+            JOIN user_sessions
+            ON users.id = user_sessions.user_id
+            WHERE user_sessions.token = ?
+            """,
+            (token,)
+        ).fetchone()
+
+        return dict(row) if row else None
+
+    finally:
+        connection.close()
+
+
+def delete_user_session(token):
+    create_database()
+    connection = get_connection()
+
+    try:
+        connection.execute(
+            "DELETE FROM user_sessions WHERE token = ?",
+            (token,)
+        )
+
+        connection.commit()
 
     finally:
         connection.close()

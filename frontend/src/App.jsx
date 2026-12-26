@@ -1,9 +1,11 @@
+
 import { useRef, useState } from 'react'
 
 import Chat from './pages/Chat'
 import Documents from './pages/Documents'
 import SmartSearch from './pages/SmartSearch'
 import SettingsPage from './pages/Settings'
+import Login from './pages/Login'
 
 import {
   LayoutDashboard,
@@ -46,10 +48,31 @@ function App() {
   const [active, setActive] = useState('Dashboard')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [selectedFile, setSelectedFile] = useState('')
+  const [showLogin, setShowLogin] = useState(false)
+
   const fileRef = useRef(null)
 
   const chooseFile = (file) => {
     if (file) setSelectedFile(file.name)
+  }
+
+  const openLogin = () => {
+    setShowLogin(true)
+  }
+
+  const closeLogin = () => {
+    setShowLogin(false)
+  }
+
+  if (showLogin) {
+    return (
+      <Login
+        onBack={closeLogin}
+        onLogin={() => {
+          alert('Login interface is ready. Backend authentication is not connected yet.')
+        }}
+      />
+    )
   }
 
   return (
@@ -132,7 +155,11 @@ function App() {
             <p>Make the most of your personal AI memory.</p>
           </div>
 
-          <div className="profile">
+          <button
+            className="profile"
+            type="button"
+            onClick={openLogin}
+          >
             <div className="avatar">S</div>
 
             <div className="profile-info">
@@ -141,7 +168,7 @@ function App() {
             </div>
 
             <MoreHorizontal size={20} />
-          </div>
+          </button>
 
         </div>
 
@@ -172,12 +199,19 @@ function App() {
               </kbd>
             </div>
 
-            <button className="notification">
+            <button className="notification" type="button">
               <Bell size={20} />
               <i />
             </button>
 
-            <div className="avatar top-avatar">S</div>
+            <button
+              className="avatar top-avatar"
+              type="button"
+              onClick={openLogin}
+              aria-label="Open login"
+            >
+              S
+            </button>
 
           </div>
 
