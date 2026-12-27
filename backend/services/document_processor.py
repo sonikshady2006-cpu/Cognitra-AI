@@ -1,189 +1,160 @@
 
+import os
 import re
-import logging
-
-import pymupdf
-import easyocr
-import numpy as np
-
-from PIL import Image
+import fitz  # PyMuPDF
 
 
-logger = logging.getLogger(__name__)
+# --------------------------------------------------
+# PDF TEXT EXTRACTION
+# --------------------------------------------------
 
-# Initialize OCR only when it is first needed.
-_ocr_reader = None
+def extract_text_from_pdf(file_path, use_ocr=True, language="en"):
+    """
+    Extract text from a PDF file.
+
+    Returns:
+        [
+            {"page": 1, "text": "Page content..."},
+            {"page": 2, "text": "Page content..."}
+        ]
+    """
+
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"PDF file not found: {file_path}")
+
+    if not file_path.lower().endswith(".pdf"):
+        raise ValueError("Only PDF files are supported.")
+
+    extracted_pages = []
+
+    try:
+        pdf_document = fitz.open(file_path)
+
+        for page_index, page in enumerate(pdf_document):
+            page_text = page.get_text("text").strip()
+
+            # Use OCR if the page has no readable text.
+            if use_ocr and len(page_text) < 20:
+                try:
+                    ocr_text = extract_text_using_ocr(
+                        page,
+                        language
+                    )
+
+                    if ocr_text.strip():
+                        page_text = ocr_text
+
+                except Exception as ocr_error:
+                    print(
+                        f"OCR failed on page {page_index + 1}: "
+                        f"{ocr_error}"
+                    )
+
+            extracted_pages.append({
+                "page": page_index + 1,
+                "text": clean_text(page_text)
+            })
+
+        pdf_document.close()
+
+        return extracted_pages
+
+    except Exception as error:
+        raise RuntimeError(
+            f"Could not process PDF: {str(error)}"
+        )
 
 
-def get_ocr_reader(language="en"):
-    """Create and reuse the EasyOCR reader."""
+# --------------------------------------------------
+# OCR TEXT EXTRACTION
+# --------------------------------------------------
 
-    global _ocr_reader
+def extract_text_using_ocr(page, language="en"):
+    """
+    Extract text from a scanned PDF page using EasyOCR.
+    """
 
-    if _ocr_reader is None:
-        logger.info("Initializing EasyOCR. First run may download its model.")
+    import easyocr
+    import numpy as np
 
-        _ocr_reader = easyocr.Reader(
+    # Initialize the OCR reader only when required.
+    if not hasattr(extract_text_using_ocr, "reader"):
+        extract_text_using_ocr.reader = easyocr.Reader(
             [language],
             gpu=False
         )
 
-    return _ocr_reader
+    # Convert PDF page into an image.
+    pixmap = page.get_pixmap(
+        matrix=fitz.Matrix(2, 2),
+        alpha=False
+    )
 
+    image = np.frombuffer(
+        pixmap.samples,
+        dtype=np.uint8
+    )
+
+    image = image.reshape(
+        pixmap.height,
+        pixmap.width,
+        pixmap.n
+    )
+
+    results = extract_text_using_ocr.reader.readtext(
+        image,
+        detail=0
+    )
+
+    return "\n".join(results)
+
+
+# --------------------------------------------------
+# CLEAN EXTRACTED TEXT
+# --------------------------------------------------
 
 def clean_text(text):
-    """Clean extracted text."""
+    """
+    Remove unnecessary spaces and blank lines.
+    """
 
     if not text:
         return ""
 
     text = text.replace("\x00", " ")
+    text = text.replace("\r", "\n")
+
+    # Remove excessive spaces.
     text = re.sub(r"[ \t]+", " ", text)
+
+    # Keep paragraph separation but remove excessive blank lines.
     text = re.sub(r"\n{3,}", "\n\n", text)
 
     return text.strip()
 
 
-def perform_ocr(page, language="en"):
-    """Convert a PDF page to an image and recognize its text."""
+# --------------------------------------------------
+# SPLIT TEXT INTO CHUNKS
+# --------------------------------------------------
 
-    try:
-        matrix = pymupdf.Matrix(2, 2)
-
-        pixmap = page.get_pixmap(
-            matrix=matrix,
-            alpha=False
-        )
-
-        image = Image.frombytes(
-            "RGB",
-            [pixmap.width, pixmap.height],
-            pixmap.samples
-        )
-
-        image_array = np.asarray(image)
-
-        reader = get_ocr_reader(language)
-
-        results = reader.readtext(
-            image_array,
-            detail=0,
-            paragraph=True
-        )
-
-        return clean_text("\n".join(results))
-
-    except Exception as error:
-        logger.exception("OCR failed")
-
-        raise RuntimeError(
-            f"OCR failed on page {page.number + 1}: {error}"
-        ) from error
-
-
-def combine_text(native_text, ocr_text):
-    """Combine native and OCR text while removing exact duplicate lines."""
-
-    combined_lines = []
-    seen = set()
-
-    for source in [native_text, ocr_text]:
-
-        for line in source.splitlines():
-
-            line = line.strip()
-
-            if not line:
-                continue
-
-            normalized = re.sub(
-                r"\s+",
-                " ",
-                line
-            ).lower()
-
-            if normalized not in seen:
-                seen.add(normalized)
-                combined_lines.append(line)
-
-    return "\n".join(combined_lines)
-
-
-def extract_text_from_pdf(file_path, use_ocr=True, language="en"):
+def split_text_into_chunks(
+    text,
+    chunk_size=1000,
+    overlap=200
+):
     """
-    Extract text from normal, scanned and mixed PDFs.
-    Native extraction and OCR are combined page by page.
+    Split text into smaller overlapping chunks.
+
+    Args:
+        text: Extracted PDF text.
+        chunk_size: Maximum approximate characters per chunk.
+        overlap: Characters repeated between consecutive chunks.
+
+    Returns:
+        List of text chunks.
     """
 
-    pages = []
-
-    try:
-        with pymupdf.open(file_path) as document:
-
-            if document.needs_pass:
-                raise ValueError(
-                    "Password-protected PDFs are not supported."
-                )
-
-            total_pages = len(document)
-
-            for page_number, page in enumerate(document, start=1):
-
-                logger.info(
-                    "Processing page %s of %s",
-                    page_number,
-                    total_pages
-                )
-
-                # Extract selectable PDF text first.
-                native_text = clean_text(
-                    page.get_text("text")
-                )
-
-                ocr_text = ""
-
-                # OCR every page to capture text inside photographs too.
-                if use_ocr:
-                    ocr_text = perform_ocr(
-                        page,
-                        language
-                    )
-
-                final_text = combine_text(
-                    native_text,
-                    ocr_text
-                )
-
-                if final_text:
-
-                    pages.append({
-                        "page": page_number,
-                        "text": final_text
-                    })
-
-            logger.info(
-                "PDF processing complete: %s total pages, %s readable pages",
-                total_pages,
-                len(pages)
-            )
-
-        return pages
-
-    except ValueError:
-        raise
-
-    except Exception as error:
-        logger.exception("PDF processing failed")
-
-        raise RuntimeError(
-            f"Could not process PDF: {error}"
-        ) from error
-
-
-def split_text_into_chunks(text, chunk_size=1000, overlap=200):
-    """Split text into overlapping chunks."""
-
-    if not text or not text.strip():
+    if not text:
         return []
 
     if chunk_size <= 0:
@@ -191,40 +162,84 @@ def split_text_into_chunks(text, chunk_size=1000, overlap=200):
 
     if overlap < 0 or overlap >= chunk_size:
         raise ValueError(
-            "Overlap must be non-negative and smaller than chunk size."
+            "overlap must be non-negative and smaller than chunk_size."
         )
 
     text = clean_text(text)
 
     chunks = []
-
     start = 0
+    text_length = len(text)
 
-    while start < len(text):
+    while start < text_length:
 
-        end = min(start + chunk_size, len(text))
+        end = min(start + chunk_size, text_length)
 
-        if end < len(text):
-            boundary = text.rfind(
-                "\n", start + chunk_size // 2, end
-            )
+        # Try to end at a sentence or word boundary.
+        if end < text_length:
+            boundary = text.rfind(". ", start, end)
 
             if boundary == -1:
-                boundary = text.rfind(
-                    " ", start + chunk_size // 2, end
-                )
+                boundary = text.rfind(" ", start, end)
 
             if boundary > start:
-                end = boundary
+                end = boundary + 1
 
         chunk = text[start:end].strip()
 
         if chunk:
             chunks.append(chunk)
 
-        if end >= len(text):
+        if end >= text_length:
             break
 
-        start = max(start + 1, end - overlap)
+        next_start = end - overlap
+
+        # Ensure progress even if the chunk boundary is unusual.
+        start = max(next_start, start + 1)
 
     return chunks
+
+
+# --------------------------------------------------
+# PROCESS COMPLETE PDF
+# --------------------------------------------------
+
+def process_pdf(file_path, chunk_size=1000, overlap=200):
+    """
+    Extract PDF pages and create chunks for each page.
+
+    Returns:
+        [
+            {
+                "page": 1,
+                "text": "Extracted page text",
+                "chunks": ["Chunk 1", "Chunk 2"]
+            }
+        ]
+    """
+
+    pages = extract_text_from_pdf(file_path)
+
+    processed_pages = []
+
+    for page in pages:
+
+        page_text = page["text"]
+
+        if not page_text:
+            continue
+
+        chunks = split_text_into_chunks(
+            page_text,
+            chunk_size,
+            overlap
+        )
+
+        processed_pages.append({
+            "page": page["page"],
+            "text": page_text,
+            "chunks": chunks
+        })
+
+    return processed_pages

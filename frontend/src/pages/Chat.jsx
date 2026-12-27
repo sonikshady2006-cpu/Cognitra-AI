@@ -12,6 +12,16 @@ import './Chat.css'
 
 const API = 'http://127.0.0.1:8000'
 
+const authConfig = () => {
+  const token = localStorage.getItem('cognitra_token')
+
+  return {
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  }
+}
+
 function Chat() {
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState([])
@@ -22,7 +32,10 @@ function Chat() {
 
   const loadConversations = async () => {
     try {
-      const response = await axios.get(`${API}/conversations`)
+      const response = await axios.get(
+        `${API}/conversations`,
+        authConfig()
+      )
       setConversations(response.data.conversations || [])
     } catch (error) {
       console.error('Unable to load chat history:', error)
@@ -43,7 +56,11 @@ function Chat() {
     if (loading) return
 
     try {
-      const response = await axios.get(`${API}/conversations/${id}`)
+      const response = await axios.get(
+        `${API}/conversations/${id}`,
+        authConfig()
+      )
+
       setConversationId(id)
       setMessages(response.data.messages || [])
       setQuestion('')
@@ -63,8 +80,14 @@ function Chat() {
     if (!confirmed) return
 
     try {
-      await axios.delete(`${API}/conversations/${id}`)
-      setConversations(prev => prev.filter(item => item.id !== id))
+      await axios.delete(
+        `${API}/conversations/${id}`,
+        authConfig()
+      )
+
+      setConversations(prev =>
+        prev.filter(item => item.id !== id)
+      )
 
       if (conversationId === id) {
         startNewChat()
@@ -89,10 +112,14 @@ function Chat() {
     setLoading(true)
 
     try {
-      const response = await axios.post(`${API}/ask`, {
-        question: userQuestion,
-        conversation_id: conversationId
-      })
+      const response = await axios.post(
+        `${API}/ask`,
+        {
+          question: userQuestion,
+          conversation_id: conversationId
+        },
+        authConfig()
+      )
 
       const answer =
         response.data.answer ||
@@ -109,6 +136,7 @@ function Chat() {
       ])
 
       await loadConversations()
+
     } catch (error) {
       const errorMessage =
         error.response?.data?.detail ||
@@ -125,6 +153,7 @@ function Chat() {
       ])
 
       await loadConversations()
+
     } finally {
       setLoading(false)
     }

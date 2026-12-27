@@ -15,6 +15,12 @@ import './Documents.css'
 
 const API = 'http://127.0.0.1:8000'
 
+const authConfig = () => ({
+  headers: {
+    Authorization: `Bearer ${localStorage.getItem('cognitra_token')}`
+  }
+})
+
 function Documents() {
   const [files, setFiles] = useState([])
   const [search, setSearch] = useState('')
@@ -24,14 +30,20 @@ function Documents() {
 
   const fileRef = useRef(null)
 
-  // Load uploaded documents
   const loadDocuments = async () => {
     try {
-      const response = await axios.get(`${API}/documents`)
+      const response = await axios.get(
+        `${API}/documents`,
+        authConfig()
+      )
+
       setFiles(response.data.documents || [])
       setError('')
     } catch (err) {
-      setError('Unable to load documents. Check whether the backend is running.')
+      setError(
+        err.response?.data?.detail ||
+        'Unable to load documents. Please check your login and backend.'
+      )
     }
   }
 
@@ -39,7 +51,6 @@ function Documents() {
     loadDocuments()
   }, [])
 
-  // Upload PDF
   const uploadFile = async (file) => {
     if (!file) return
 
@@ -55,8 +66,14 @@ function Documents() {
     setError('')
 
     try {
-      await axios.post(`${API}/upload`, formData)
+      await axios.post(
+  `${API}/upload`,
+  formData,
+  authConfig()
+)
+
       await loadDocuments()
+
     } catch (err) {
       setError(
         err.response?.data?.detail ||
@@ -72,7 +89,6 @@ function Documents() {
     }
   }
 
-  // Download PDF
   const downloadFile = async (file) => {
     setDownloadingId(file.id)
     setError('')
@@ -81,6 +97,7 @@ function Documents() {
       const response = await axios.get(
         `${API}/documents/${file.id}/download`,
         {
+          ...authConfig(),
           responseType: 'blob'
         }
       )
@@ -100,14 +117,17 @@ function Documents() {
       document.body.removeChild(link)
 
       window.URL.revokeObjectURL(url)
+
     } catch (err) {
-      setError('Unable to download PDF. Please try again.')
+      setError(
+        err.response?.data?.detail ||
+        'Unable to download PDF. Please try again.'
+      )
     } finally {
       setDownloadingId(null)
     }
   }
 
-  // Delete document
   const deleteFile = async (id) => {
     const confirmed = window.confirm(
       'Are you sure you want to delete this document?'
@@ -116,8 +136,13 @@ function Documents() {
     if (!confirmed) return
 
     try {
-      await axios.delete(`${API}/documents/${id}`)
+      await axios.delete(
+        `${API}/documents/${id}`,
+        authConfig()
+      )
+
       await loadDocuments()
+
     } catch (err) {
       setError(
         err.response?.data?.detail ||
@@ -126,9 +151,10 @@ function Documents() {
     }
   }
 
-  // Search documents
   const filteredFiles = files.filter(file =>
-    (file.filename || '').toLowerCase().includes(search.toLowerCase())
+    (file.filename || '')
+      .toLowerCase()
+      .includes(search.toLowerCase())
   )
 
   return (

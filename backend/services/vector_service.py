@@ -1,248 +1,267 @@
 
-import sqlite3
 import json
-import os
 import re
 import math
-import numpy as np
 
-from collections import Counter
-
+from services.database_service import get_connection
 from services.embedding_service import (
-    generate_embeddings,
-    generate_query_embedding
+    create_embedding,
+    cosine_similarity
 )
 
-BASE_DIR = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
 
-DATABASE_PATH = os.path.join(
-    BASE_DIR, "backend", "database", "cognitra.db"
-)
-
-STOP_WORDS = {
-    "the", "is", "are", "was", "were", "a", "an",
-    "and", "or", "of", "to", "in", "on", "for",
-    "with", "what", "which", "who", "how", "why",
-    "explain", "describe", "about", "from", "by",
-    "it", "this", "that", "these", "those"
-}
-
-
-def tokenize(text):
-    words = re.findall(r"[a-zA-Z0-9]+", text.lower())
-    return [word for word in words if word not in STOP_WORDS]
-
+# --------------------------------------------------
+# CREATE VECTOR TABLE
+# --------------------------------------------------
 
 def create_vector_table():
-    os.makedirs(os.path.dirname(DATABASE_PATH), exist_ok=True)
+    """
+    Ensure that the document_chunks table exists.
+    The database table is initialized by database_service.py.
+    """
 
-    with sqlite3.connect(DATABASE_PATH) as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS document_chunks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                document_name TEXT,
-                page_number INTEGER,
-                chunk_text TEXT,
-                embedding TEXT
-            )
-        """)
+    connection = get_connection()
+    cursor = connection.cursor()
 
-        columns = [
-            row[1] for row in
-            connection.execute(
-                "PRAGMA table_info(document_chunks)"
-            ).fetchall()
-        ]
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS document_chunks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            document_name TEXT NOT NULL,
+            chunk_text TEXT NOT NULL,
+            embedding TEXT,
+            user_id INTEGER,
+            page_number INTEGER DEFAULT 1
+        )
+    """)
 
-        if "page_number" not in columns:
-            connection.execute("""
-                ALTER TABLE document_chunks
-                ADD COLUMN page_number INTEGER
-            """)
+    connection.commit()
+    connection.close()
 
 
-def store_chunks(chunks, document_name, page_number):
-    create_vector_table()
+# --------------------------------------------------
+# STORE DOCUMENT CHUNKS
+# --------------------------------------------------
 
-    embeddings = generate_embeddings(chunks)
+def store_chunks(chunks, document_name, page_number, user_id):
+    """
+    Store text chunks and their embeddings in SQLite.
 
-    with sqlite3.connect(DATABASE_PATH) as connection:
-        for chunk, embedding in zip(chunks, embeddings):
-            connection.execute(
-                """
-                INSERT INTO document_chunks
-                (document_name, page_number, chunk_text, embedding)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    document_name,
-                    page_number,
-                    chunk,
-                    json.dumps(embedding)
-                )
-            )
+    Args:
+        chunks: List of extracted text chunks.
+        document_name: Name of the uploaded PDF.
+        page_number: PDF page number.
+        user_id: ID of the logged-in user.
+    """
 
+    if not user_id:
+        raise ValueError("user_id is required.")
 
-def calculate_bm25(query_tokens, documents):
-    total_docs = len(documents)
+    if not chunks:
+        return 0
 
-    if not total_docs:
-        return []
+    connection = get_connection()
+    cursor = connection.cursor()
 
-    lengths = [len(tokens) for tokens in documents]
-    average_length = sum(lengths) / max(total_docs, 1)
+    stored_count = 0
 
-    document_frequency = Counter()
+    try:
+        for chunk in chunks:
 
-    for tokens in documents:
-        document_frequency.update(set(tokens))
-
-    scores = []
-
-    for tokens in documents:
-        frequencies = Counter(tokens)
-        length = len(tokens)
-        score = 0.0
-
-        for term in set(query_tokens):
-            frequency = frequencies[term]
-
-            if frequency == 0:
+            if not chunk or not chunk.strip():
                 continue
 
-            df = document_frequency[term]
+            embedding = create_embedding(chunk)
 
-            inverse_frequency = math.log(
-                1 + (total_docs - df + 0.5) / (df + 0.5)
-            )
+            cursor.execute("""
+                INSERT INTO document_chunks
+                (document_name, chunk_text, embedding, user_id, page_number)
+                VALUES (?, ?, ?, ?, ?)
+            """, (
+                document_name,
+                chunk,
+                json.dumps(embedding),
+                user_id,
+                page_number
+            ))
 
-            denominator = frequency + 1.5 * (
-                1 - 0.75 + 0.75 * length /
-                max(average_length, 1)
-            )
+            stored_count += 1
 
-            score += inverse_frequency * (
-                frequency * 2.5
-            ) / denominator
+        connection.commit()
 
-        scores.append(score)
+    except Exception:
+        connection.rollback()
+        raise
 
-    maximum = max(scores, default=0)
+    finally:
+        connection.close()
 
-    if maximum > 0:
-        scores = [score / maximum for score in scores]
-
-    return scores
+    return stored_count
 
 
-def search_chunks(query, limit=5):
-    create_vector_table()
+# --------------------------------------------------
+# TOKENIZE TEXT
+# --------------------------------------------------
 
-    query_tokens = tokenize(query)
+def tokenize(text):
+    """Convert text into lowercase words."""
 
-    if not query_tokens:
-        return []
+    if not text:
+        return set()
 
-    query_embedding = np.array(
-        generate_query_embedding(query),
-        dtype=float
+    return set(
+        re.findall(r"\b[a-z0-9]+\b", text.lower())
     )
 
-    with sqlite3.connect(DATABASE_PATH) as connection:
-        rows = connection.execute("""
-            SELECT document_name, page_number,
-                   chunk_text, embedding
-            FROM document_chunks
-            WHERE chunk_text IS NOT NULL
-        """).fetchall()
 
-    if not rows:
+# --------------------------------------------------
+# CALCULATE KEYWORD SIMILARITY
+# --------------------------------------------------
+
+def keyword_similarity(query, chunk_text):
+    """Calculate simple keyword overlap."""
+
+    query_words = tokenize(query)
+    chunk_words = tokenize(chunk_text)
+
+    if not query_words or not chunk_words:
+        return 0.0
+
+    common_words = query_words.intersection(chunk_words)
+
+    return len(common_words) / len(query_words)
+
+
+# --------------------------------------------------
+# SEARCH DOCUMENT CHUNKS
+# --------------------------------------------------
+
+def search_chunks(query, user_id, limit=5):
+    """
+    Search relevant PDF chunks belonging to one user.
+
+    Returns a list of dictionaries containing:
+        document_name
+        chunk_text
+        page_number
+        score
+    """
+
+    if not user_id:
+        raise ValueError("user_id is required.")
+
+    if not query or not query.strip():
         return []
 
-    document_tokens = [
-        tokenize(row[2]) for row in rows
-    ]
+    query_embedding = create_embedding(query)
 
-    bm25_scores = calculate_bm25(
-        query_tokens,
-        document_tokens
-    )
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT
+            id,
+            document_name,
+            chunk_text,
+            embedding,
+            page_number
+        FROM document_chunks
+        WHERE user_id = ?
+    """, (user_id,))
+
+    rows = cursor.fetchall()
+    connection.close()
 
     results = []
 
-    for index, row in enumerate(rows):
-        name, page, text, stored_embedding = row
+    for row in rows:
 
         try:
-            embedding = np.array(
-                json.loads(stored_embedding),
-                dtype=float
+            stored_embedding = json.loads(row["embedding"])
+
+            vector_score = cosine_similarity(
+                query_embedding,
+                stored_embedding
             )
 
-            if (
-                embedding.shape != query_embedding.shape
-                or not np.all(np.isfinite(embedding))
-            ):
-                continue
-
-            denominator = (
-                np.linalg.norm(query_embedding) *
-                np.linalg.norm(embedding)
+            keyword_score = keyword_similarity(
+                query,
+                row["chunk_text"]
             )
 
-            if denominator == 0:
-                cosine_score = 0.0
-            else:
-                cosine_score = float(
-                    np.dot(query_embedding, embedding) /
-                    denominator
-                )
-
-            cosine_score = max(
-                0.0, min(1.0, (cosine_score + 1) / 2)
+            # Combine vector and keyword scores.
+            final_score = (
+                0.7 * vector_score +
+                0.3 * keyword_score
             )
+
+            results.append({
+                "id": row["id"],
+                "document_name": row["document_name"],
+                "chunk_text": row["chunk_text"],
+                "page_number": row["page_number"],
+                "score": final_score
+            })
 
         except (ValueError, TypeError, json.JSONDecodeError):
             continue
 
-        keyword_score = bm25_scores[index]
-
-        final_score = (
-            0.55 * cosine_score +
-            0.45 * keyword_score
-        )
-
-        results.append({
-            "document": name,
-            "page": page,
-            "text": text,
-            "similarity": final_score
-        })
-
+    # Return the most relevant chunks first.
     results.sort(
-        key=lambda item: item["similarity"],
+        key=lambda item: item["score"],
         reverse=True
     )
 
-    unique_results = []
-    seen_chunks = set()
+    return results[:max(1, limit)]
 
-    for result in results:
-        key = (
-            result["document"],
-            result["page"],
-            result["text"].strip()
-        )
 
-        if key in seen_chunks:
-            continue
+# --------------------------------------------------
+# DELETE CHUNKS FOR A DOCUMENT
+# --------------------------------------------------
 
-        seen_chunks.add(key)
-        unique_results.append(result)
+def delete_document_chunks(document_name, user_id):
+    """Delete all chunks for a user's document."""
 
-        if len(unique_results) >= limit:
-            break
+    connection = get_connection()
+    cursor = connection.cursor()
 
-    return unique_results
+    cursor.execute("""
+        DELETE FROM document_chunks
+        WHERE document_name = ? AND user_id = ?
+    """, (document_name, user_id))
+
+    deleted_count = cursor.rowcount
+
+    connection.commit()
+    connection.close()
+
+    return deleted_count
+
+
+# --------------------------------------------------
+# DELETE ALL USER CHUNKS
+# --------------------------------------------------
+
+def delete_all_user_chunks(user_id):
+    """Delete all stored chunks belonging to a user."""
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        DELETE FROM document_chunks
+        WHERE user_id = ?
+    """, (user_id,))
+
+    deleted_count = cursor.rowcount
+
+    connection.commit()
+    connection.close()
+
+    return deleted_count
+
+
+# --------------------------------------------------
+# INITIALIZE VECTOR TABLE
+# --------------------------------------------------
+
+create_vector_table()

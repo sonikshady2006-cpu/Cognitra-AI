@@ -1,9 +1,9 @@
 
-import { useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import axios from 'axios'
 
 import Chat from './pages/Chat'
 import Documents from './pages/Documents'
-import SmartSearch from './pages/SmartSearch'
 import SettingsPage from './pages/Settings'
 import Login from './pages/Login'
 
@@ -11,18 +11,13 @@ import {
   LayoutDashboard,
   MessageSquare,
   Files,
-  Search,
   Settings as SettingsIcon,
-  Bell,
   Plus,
-  Upload,
   FileText,
-  FileCheck,
   Clock,
   Sparkles,
   ArrowUpRight,
   MoreHorizontal,
-  Command,
   Menu,
   X,
   Database
@@ -30,56 +25,177 @@ import {
 
 import './App.css'
 
-const documents = [
-  { name: 'Machine Learning Notes.pdf', type: 'PDF', size: '2.4 MB', date: 'Today', color: 'purple' },
-  { name: 'Software Engineering.pdf', type: 'PDF', size: '1.8 MB', date: 'Yesterday', color: 'blue' },
-  { name: 'Database Management.pdf', type: 'PDF', size: '3.1 MB', date: 'Dec 15', color: 'pink' },
-  { name: 'Computer Networks.pdf', type: 'PDF', size: '2.7 MB', date: 'Dec 12', color: 'orange' },
-]
+const API = 'http://127.0.0.1:8000'
 
 const navigation = [
   { name: 'Dashboard', icon: LayoutDashboard },
   { name: 'AI Assistant', icon: MessageSquare },
-  { name: 'My Documents', icon: Files },
-  { name: 'Smart Search', icon: Search },
+  { name: 'My Documents', icon: Files }
 ]
 
 function App() {
   const [active, setActive] = useState('Dashboard')
   const [mobileMenu, setMobileMenu] = useState(false)
-  const [selectedFile, setSelectedFile] = useState('')
-  const [showLogin, setShowLogin] = useState(false)
+  const [showLogin, setShowLogin] = useState(true)
+  const [user, setUser] = useState(null)
+  const [checkingAuth, setCheckingAuth] = useState(true)
+  const [loginLoading, setLoginLoading] = useState(false)
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
 
-  const fileRef = useRef(null)
+  const [documents, setDocuments] = useState([])
+  const [conversationCount, setConversationCount] = useState(0)
+  const [loadingDashboard, setLoadingDashboard] = useState(false)
 
-  const chooseFile = (file) => {
-    if (file) setSelectedFile(file.name)
+  const getAuthHeaders = () => ({
+    Authorization: `Bearer ${localStorage.getItem('cognitra_token')}`
+  })
+
+  useEffect(() => {
+    const verifySession = async () => {
+      const token = localStorage.getItem('cognitra_token')
+
+      if (!token) {
+        setShowLogin(true)
+        setCheckingAuth(false)
+        return
+      }
+
+      try {
+        const response = await axios.get(`${API}/auth/me`, {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+
+        setUser(response.data.user)
+        setShowLogin(false)
+      } catch {
+        localStorage.removeItem('cognitra_token')
+        localStorage.removeItem('cognitra_user')
+        setUser(null)
+        setShowLogin(true)
+      } finally {
+        setCheckingAuth(false)
+      }
+    }
+
+    verifySession()
+  }, [])
+
+  const handleLogin = async ({ email, password }) => {
+    try {
+      setLoginLoading(true)
+
+      const response = await axios.post(`${API}/login`, {
+        email,
+        password
+      })
+
+      localStorage.setItem('cognitra_token', response.data.token)
+      localStorage.setItem(
+        'cognitra_user',
+        JSON.stringify(response.data.user)
+      )
+
+      setUser(response.data.user)
+      setActive('Dashboard')
+      setShowLogin(false)
+      setProfileMenuOpen(false)
+
+      alert(`Welcome, ${response.data.user.name}!`)
+    } catch (error) {
+  console.error('LOGIN ERROR:', error)
+  console.error('LOGIN RESPONSE:', error.response?.data)
+  console.error('LOGIN STATUS:', error.response?.status)
+
+  alert(
+    error.response?.data?.detail ||
+    error.message ||
+    'Login failed.'
+  )
+} finally {
+      setLoginLoading(false)
+    }
   }
 
-  const openLogin = () => {
-    setShowLogin(true)
+  const handleLogout = async () => {
+    const token = localStorage.getItem('cognitra_token')
+
+    try {
+      if (token) {
+        await axios.post(
+          `${API}/logout`,
+          {},
+          { headers: { Authorization: `Bearer ${token}` } }
+        )
+      }
+    } catch (error) {
+      console.error('Logout request failed:', error)
+    } finally {
+      localStorage.removeItem('cognitra_token')
+      localStorage.removeItem('cognitra_user')
+
+      setUser(null)
+      setDocuments([])
+      setConversationCount(0)
+      setActive('Dashboard')
+      setProfileMenuOpen(false)
+      setShowLogin(true)
+    }
   }
 
-  const closeLogin = () => {
-    setShowLogin(false)
+  useEffect(() => {
+    if (!user || showLogin) return
+
+    const loadDashboard = async () => {
+      try {
+        setLoadingDashboard(true)
+
+        const headers = getAuthHeaders()
+
+        const [documentResponse, conversationResponse] =
+          await Promise.all([
+            axios.get(`${API}/documents`, { headers }),
+            axios.get(`${API}/conversations`, { headers })
+          ])
+
+        setDocuments(documentResponse.data.documents || [])
+        setConversationCount(
+          (conversationResponse.data.conversations || []).length
+        )
+      } catch (error) {
+        console.error('Dashboard loading failed:', error)
+      } finally {
+        setLoadingDashboard(false)
+      }
+    }
+
+    loadDashboard()
+  }, [user, showLogin, active])
+
+  if (checkingAuth) {
+    return (
+      <div className="login-page">
+        <div className="login-card">
+          <Sparkles size={30} />
+          <h2>Loading Cognitra AI...</h2>
+          <p>Checking your account.</p>
+        </div>
+      </div>
+    )
   }
 
   if (showLogin) {
     return (
       <Login
-        onBack={closeLogin}
-        onLogin={() => {
-          alert('Login interface is ready. Backend authentication is not connected yet.')
-        }}
+        onBack={() => {}}
+        onLogin={handleLogin}
+        loading={loginLoading}
       />
     )
   }
 
   return (
     <div className="app-layout">
-
       <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}>
-
         <div className="brand">
           <div className="brand-icon">
             <Sparkles size={24} />
@@ -145,7 +261,6 @@ function App() {
         </button>
 
         <div className="sidebar-bottom">
-
           <div className="upgrade-card">
             <div className="upgrade-icon">
               <Sparkles size={20} />
@@ -155,29 +270,63 @@ function App() {
             <p>Make the most of your personal AI memory.</p>
           </div>
 
-          <button
-            className="profile"
-            type="button"
-            onClick={openLogin}
-          >
-            <div className="avatar">S</div>
+          <div className="profile-container">
+            <button
+              className="profile"
+              type="button"
+              onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            >
+              <div className="avatar">
+                {user?.name?.charAt(0)?.toUpperCase() || 'U'}
+              </div>
 
-            <div className="profile-info">
-              <strong>My Account</strong>
-              <small>Personal workspace</small>
-            </div>
+              <div className="profile-info">
+                <strong>{user?.name || 'My Account'}</strong>
+                <small>Account options</small>
+              </div>
 
-            <MoreHorizontal size={20} />
-          </button>
+              <MoreHorizontal size={20} />
+            </button>
 
+            {profileMenuOpen && (
+              <div
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #e5e1ef',
+                  borderRadius: '10px',
+                  padding: '10px',
+                  marginTop: '6px',
+                  boxShadow: '0 4px 14px rgba(0,0,0,0.08)'
+                }}
+              >
+                <p style={{ fontSize: '12px', padding: '5px 8px' }}>
+                  {user?.email}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  style={{
+                    width: '100%',
+                    padding: '10px',
+                    border: 'none',
+                    borderRadius: '7px',
+                    background: '#f5f1ff',
+                    color: '#6b50c8',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  Logout / Switch account
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-
       </aside>
 
       <main className="main-content">
-
         <header className="topbar">
-
           <button
             className="mobile-menu"
             onClick={() => setMobileMenu(true)}
@@ -189,58 +338,66 @@ function App() {
             Workspace <span>/</span> <strong>{active}</strong>
           </div>
 
-          <div className="topbar-actions">
+          <div className="topbar-actions" style={{ position: 'relative' }}>
+  <button
+    className="avatar top-avatar"
+    type="button"
+    onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+    aria-label="Open account options"
+  >
+    {user?.name?.charAt(0)?.toUpperCase() || 'U'}
+  </button>
 
-            <div className="search-shortcut">
-              <Search size={17} />
-              <span>Search anything...</span>
-              <kbd>
-                <Command size={12} /> K
-              </kbd>
-            </div>
+  {profileMenuOpen && (
+    <div
+      style={{
+        position: 'absolute',
+        top: '50px',
+        right: '0',
+        width: '220px',
+        padding: '14px',
+        background: '#ffffff',
+        border: '1px solid #e5e1ef',
+        borderRadius: '12px',
+        boxShadow: '0 5px 20px rgba(0,0,0,0.12)',
+        zIndex: 1000
+      }}
+    >
+      <strong>{user?.name || 'My Account'}</strong>
+      <p style={{ fontSize: '12px', margin: '6px 0 12px' }}>
+        {user?.email}
+      </p>
 
-            <button className="notification" type="button">
-              <Bell size={20} />
-              <i />
-            </button>
-
-            <button
-              className="avatar top-avatar"
-              type="button"
-              onClick={openLogin}
-              aria-label="Open login"
-            >
-              S
-            </button>
-
-          </div>
-
+      <button
+        type="button"
+        onClick={handleLogout}
+        style={{
+          width: '100%',
+          padding: '10px',
+          border: 'none',
+          borderRadius: '8px',
+          background: '#f2edff',
+          color: '#6b50c8',
+          cursor: 'pointer'
+        }}
+      >
+        Logout / Switch account
+      </button>
+    </div>
+  )}
+</div>
         </header>
 
         <div className="dashboard">
-
           {active === 'AI Assistant' ? (
-
-            <Chat />
-
+            <Chat key={user?.id} />
           ) : active === 'My Documents' ? (
-
-            <Documents />
-
-          ) : active === 'Smart Search' ? (
-
-            <SmartSearch />
-
+            <Documents key={user?.id} />
           ) : active === 'Settings' ? (
-
             <SettingsPage />
-
           ) : (
-
             <>
-
               <section className="welcome-section">
-
                 <div>
                   <div className="welcome-label">
                     <Sparkles size={15} />
@@ -258,35 +415,13 @@ function App() {
 
                 <button
                   className="primary-button"
-                  onClick={() => fileRef.current.click()}
+                  onClick={() => setActive('My Documents')}
                 >
                   <Plus size={19} /> Upload Document
                 </button>
-
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  hidden
-                  onChange={(e) => chooseFile(e.target.files[0])}
-                />
-
               </section>
 
-              {selectedFile && (
-                <div className="upload-notice">
-                  <FileCheck size={18} />
-
-                  Selected: {selectedFile}. Backend upload connection is the next step.
-
-                  <button onClick={() => setSelectedFile('')}>
-                    Dismiss
-                  </button>
-                </div>
-              )}
-
               <section className="stats-grid">
-
                 <div className="stat-card">
                   <div className="stat-top">
                     <div className="stat-icon purple-bg">
@@ -294,9 +429,10 @@ function App() {
                     </div>
                     <span className="stat-label">YOUR LIBRARY</span>
                   </div>
-                  <h2>--</h2>
+
+                  <h2>{loadingDashboard ? '...' : documents.length}</h2>
                   <p>Total documents</p>
-                  <div className="stat-footer">Your saved knowledge</div>
+                  <div className="stat-footer">Your saved documents</div>
                 </div>
 
                 <div className="stat-card">
@@ -306,41 +442,15 @@ function App() {
                     </div>
                     <span className="stat-label">AI ACTIVITY</span>
                   </div>
-                  <h2>--</h2>
-                  <p>Questions asked</p>
-                  <div className="stat-footer">Ask your documents anything</div>
-                </div>
 
-                <div className="stat-card">
-                  <div className="stat-top">
-                    <div className="stat-icon pink-bg">
-                      <Database size={21} />
-                    </div>
-                    <span className="stat-label">KNOWLEDGE BASE</span>
-                  </div>
-                  <h2>--</h2>
-                  <p>Storage used</p>
-                  <div className="stat-footer">Your personal knowledge</div>
+                  <h2>{loadingDashboard ? '...' : conversationCount}</h2>
+                  <p>Saved conversations</p>
+                  <div className="stat-footer">Your AI chat history</div>
                 </div>
-
-                <div className="stat-card">
-                  <div className="stat-top">
-                    <div className="stat-icon orange-bg">
-                      <Clock size={21} />
-                    </div>
-                    <span className="stat-label">RECENT ACTIVITY</span>
-                  </div>
-                  <h2>--</h2>
-                  <p>Recent interactions</p>
-                  <div className="stat-footer">Your latest activity</div>
-                </div>
-
               </section>
 
               <section className="ai-banner">
-
                 <div className="ai-banner-content">
-
                   <div className="ai-pill">
                     <Sparkles size={14} /> POWERED BY AI
                   </div>
@@ -352,14 +462,12 @@ function App() {
                   </h2>
 
                   <p>
-                    Ask questions, explore ideas and find information
-                    across your saved documents.
+                    Ask questions and explore information across your saved documents.
                   </p>
 
                   <button onClick={() => setActive('AI Assistant')}>
                     Start asking <ArrowUpRight size={18} />
                   </button>
-
                 </div>
 
                 <div className="ai-art">
@@ -372,16 +480,13 @@ function App() {
                     <FileText size={25} />
                   </div>
                 </div>
-
               </section>
 
               <section className="documents-section">
-
                 <div className="section-heading">
-
                   <div>
                     <h2>Recent documents</h2>
-                    <p>Your knowledge, right where you need it.</p>
+                    <p>Your latest uploaded documents.</p>
                   </div>
 
                   <button
@@ -390,83 +495,73 @@ function App() {
                   >
                     View library <ArrowUpRight size={16} />
                   </button>
-
                 </div>
 
-                <div className="document-list">
-
-                  {documents.map((doc) => (
-                    <div className="document-row" key={doc.name}>
-
-                      <div className={`document-icon ${doc.color}`}>
-                        <FileText size={23} />
+                {loadingDashboard ? (
+                  <p>Loading documents...</p>
+                ) : documents.length === 0 ? (
+                  <p>No documents uploaded yet. Upload your first PDF.</p>
+                ) : (
+                  documents.slice(0, 4).map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="document-item"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '12px',
+                        padding: '14px',
+                        marginTop: '10px',
+                        background: '#ffffff',
+                        borderRadius: '12px',
+                        border: '1px solid #eeeaf5'
+                      }}
+                    >
+                      <FileText size={22} />
+                      <div>
+                        <strong>{doc.filename}</strong>
+                        <p style={{ fontSize: '12px', marginTop: '4px' }}>
+                          {doc.upload_date || 'Uploaded document'}
+                        </p>
                       </div>
-
-                      <div className="document-details">
-                        <strong>{doc.name}</strong>
-                        <span>{doc.type} · {doc.size}</span>
-                      </div>
-
-                      <span className="document-date">
-                        {doc.date}
-                      </span>
-
-                      <button className="more-button">
-                        <MoreHorizontal size={20} />
-                      </button>
-
                     </div>
-                  ))}
-
-                </div>
-
-                <p className="demo-note">
-                  Sample preview documents — your actual library will appear after backend integration.
-                </p>
-
+                  ))
+                )}
               </section>
 
               <section className="upload-section">
-
                 <div className="upload-content">
-
                   <div className="upload-symbol">
-                    <Upload size={24} />
+                    <Clock size={24} />
                   </div>
 
                   <div>
-                    <h3>Grow your knowledge library</h3>
+                    <h3>Continue building your knowledge library</h3>
                     <p>
-                      Upload your PDF documents and let Cognitra AI understand them.
+                      Manage your PDFs and ask questions about their contents.
                     </p>
                   </div>
-
                 </div>
 
                 <button
                   className="secondary-button"
-                  onClick={() => fileRef.current.click()}
+                  onClick={() => setActive('My Documents')}
                 >
                   <Plus size={18} /> Add documents
                 </button>
-
               </section>
 
               <footer className="footer">
                 <span>© 2026 Cognitra AI</span>
                 <span>Intelligence for your knowledge.</span>
               </footer>
-
             </>
-
           )}
-
         </div>
-
       </main>
-
     </div>
   )
 }
 
 export default App
+
