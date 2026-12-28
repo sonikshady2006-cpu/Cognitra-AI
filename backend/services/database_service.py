@@ -1,4 +1,3 @@
-
 import sqlite3
 import os
 from pathlib import Path
@@ -411,50 +410,77 @@ def get_conversation_by_id(conversation_id, user_id):
     return dict(conversation) if conversation else None
 
 
+
 def save_message(conversation_id, role, content, user_id):
     connection = get_connection()
 
-    cursor = connection.cursor()
+    try:
+        cursor = connection.cursor()
 
-    # Check that the conversation belongs to this user.
-    cursor.execute("""
-        SELECT id
-        FROM conversations
-        WHERE id = ? AND user_id = ?
-    """, (conversation_id, user_id))
+        # Verify that this conversation belongs to the user.
+        cursor.execute(
+            """
+            SELECT id
+            FROM conversations
+            WHERE id = ? AND user_id = ?
+            """,
+            (conversation_id, user_id)
+        )
 
-    if not cursor.fetchone():
+        if not cursor.fetchone():
+            raise ValueError("Conversation not found")
+
+        # The existing messages table has no user_id column.
+        cursor.execute(
+            """
+            INSERT INTO messages (conversation_id, role, content)
+            VALUES (?, ?, ?)
+            """,
+            (conversation_id, role, content)
+        )
+
+        connection.commit()
+        return cursor.lastrowid
+
+    finally:
         connection.close()
-        raise ValueError("Conversation not found")
-
-    cursor.execute("""
-        INSERT INTO messages
-        (conversation_id, user_id, role, content)
-        VALUES (?, ?, ?, ?)
-    """, (conversation_id, user_id, role, content))
-
-    connection.commit()
-    message_id = cursor.lastrowid
-    connection.close()
-
-    return message_id
 
 
 def get_conversation_messages(conversation_id, user_id):
     connection = get_connection()
 
-    cursor = connection.cursor()
-    cursor.execute("""
-        SELECT *
-        FROM messages
-        WHERE conversation_id = ? AND user_id = ?
-        ORDER BY created_at ASC, id ASC
-    """, (conversation_id, user_id))
+    try:
+        cursor = connection.cursor()
 
-    messages = [dict(row) for row in cursor.fetchall()]
-    connection.close()
+        # Verify conversation ownership first.
+        cursor.execute(
+            """
+            SELECT id
+            FROM conversations
+            WHERE id = ? AND user_id = ?
+            """,
+            (conversation_id, user_id)
+        )
 
-    return messages
+        if not cursor.fetchone():
+            return []
+
+        cursor.execute(
+            """
+            SELECT *
+            FROM messages
+            WHERE conversation_id = ?
+            ORDER BY created_at ASC, id ASC
+            """,
+            (conversation_id,)
+        )
+
+        messages = [dict(row) for row in cursor.fetchall()]
+        return messages
+
+    finally:
+        connection.close()
+
 
 
 def delete_conversation(conversation_id, user_id):

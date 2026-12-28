@@ -1,162 +1,200 @@
 
 import os
 import time
+import logging
 from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
 
 
-# --------------------------------------------------
+# ==================================================
 # CONFIGURATION
-# --------------------------------------------------
+# ==================================================
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
+logger = logging.getLogger(__name__)
 
-load_dotenv(BASE_DIR / ".env")
-
-API_KEY = os.getenv("GEMINI_API_KEY")
-
-MODEL_NAME = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-3.5-flash"
-)
-
-client = None
-
-if API_KEY:
-    client = genai.Client(api_key=API_KEY)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = PROJECT_ROOT / ".env"
 
 
-# --------------------------------------------------
-# SYSTEM INSTRUCTIONS
-# --------------------------------------------------
+def get_gemini_client():
+    """
+    Load the API key from the project root .env file
+    and create a Google Gemini client.
+    """
 
-SYSTEM_INSTRUCTION = """
-You are Cognitra AI, an AI-powered digital memory assistant.
+    load_dotenv(dotenv_path=ENV_FILE, override=True)
 
-Your responsibilities:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
-1. Answer questions clearly and accurately.
-2. Give priority to information from uploaded PDF documents.
-3. Use the provided document context whenever it contains relevant information.
-4. Do not invent facts or pretend information exists in the documents.
-5. If the document context does not contain the answer, clearly say so.
-6. You may then provide a separate general-knowledge explanation.
-7. Clearly distinguish document-based information from general knowledge.
-8. Use simple and understandable English.
-9. Maintain the conversation context when previous messages are provided.
-10. If the question is unrelated to the uploaded documents,
-    answer it using general knowledge.
+    if not api_key:
+        raise ValueError(
+            "GEMINI_API_KEY is missing from the project root .env file."
+        )
 
-Always be helpful, accurate and honest.
-"""
+    return genai.Client(api_key=api_key)
 
 
-# --------------------------------------------------
-# FORMAT CONVERSATION HISTORY
-# --------------------------------------------------
+def get_model_name():
+    """
+    Read the model name from .env.
+    """
 
-def format_history(history):
-    """Convert previous messages into readable text."""
+    load_dotenv(dotenv_path=ENV_FILE, override=True)
+
+    return os.getenv(
+        "GEMINI_MODEL",
+        "gemini-3.8-flash"
+    ).strip()
+
+
+# ==================================================
+# CONVERSATION HISTORY
+# ==================================================
+
+def format_conversation_history(history):
 
     if not history:
         return "No previous conversation."
 
-    formatted_history = []
+    formatted_messages = []
 
-    for message in history:
+    for message in history[-20:]:
 
-        if isinstance(message, dict):
-            role = message.get("role", "user")
-            content = message.get("content", "")
+        role = message.get("role", "user")
+        content = message.get("content", "")
 
-        else:
+        if not content:
             continue
 
-        if content:
-            formatted_history.append(
-                f"{role.upper()}: {content}"
-            )
+        if role == "user":
+            speaker = "USER"
+        else:
+            speaker = "COGNITRA AI"
 
-    return "\n".join(formatted_history)
+        formatted_messages.append(
+            f"{speaker}: {content}"
+        )
+
+    if not formatted_messages:
+        return "No previous conversation."
+
+    return "\n\n".join(formatted_messages)
 
 
-# --------------------------------------------------
-# CREATE PROMPT
-# --------------------------------------------------
+# ==================================================
+# ANSWERING MODE
+# ==================================================
 
-def create_prompt(question, context="", history=None):
-    """Prepare the complete prompt for Gemini."""
-
-    conversation_history = format_history(history)
+def get_answering_mode(context):
 
     if context and context.strip():
 
-        document_section = f"""
-UPLOADED DOCUMENT CONTEXT:
+        return """
+PDF-BASED ANSWERING MODE
 
-{context}
+The uploaded PDF passages are the primary source.
 
-Use this context as the primary source for answering.
+1. Read the supplied PDF passages carefully.
+2. Identify information that directly answers the question.
+3. Preserve important definitions, terminology and headings.
+4. Include all relevant points from the supplied passages.
+5. Explain difficult concepts in simple language.
+6. Use general knowledge only to clarify or explain.
+7. Do not falsely attribute general knowledge to the PDF.
+8. If information is missing from the supplied passages,
+   clearly mention that limitation.
+9. Do not invent document content.
 """
 
-    else:
+    return """
+GENERAL KNOWLEDGE ANSWERING MODE
 
-        document_section = """
-UPLOADED DOCUMENT CONTEXT:
-
-No relevant information was found in the uploaded documents.
-
-Answer using general knowledge and clearly mention
-that the answer was not found in the uploaded documents.
+1. Answer using your general knowledge.
+2. Give accurate and relevant information.
+3. Explain concepts clearly and naturally.
+4. Include examples when useful.
+5. Do not pretend that the answer came from an uploaded PDF.
 """
+
+
+# ==================================================
+# PROMPT CREATION
+# ==================================================
+
+def create_prompt(question, context="", history=None):
+
+    formatted_history = format_conversation_history(
+        history or []
+    )
+
+    answering_mode = get_answering_mode(context)
 
     prompt = f"""
-{SYSTEM_INSTRUCTION}
+You are Cognitra AI, an intelligent and helpful
+digital memory assistant.
 
-PREVIOUS CONVERSATION:
-{conversation_history}
+Your purpose is to answer questions clearly,
+accurately and naturally.
 
-{document_section}
+==================================================
+ANSWERING INSTRUCTIONS
+==================================================
 
-USER QUESTION:
+{answering_mode}
+
+==================================================
+PREVIOUS CONVERSATION
+==================================================
+
+Use the following conversation history to understand
+follow-up questions and maintain context.
+
+{formatted_history}
+
+==================================================
+UPLOADED PDF INFORMATION
+==================================================
+
+{context if context and context.strip() else
+ "No relevant PDF passages were retrieved for this question."}
+
+==================================================
+LATEST USER QUESTION
+==================================================
+
 {question}
 
-INSTRUCTIONS:
-- Answer the user's question directly.
-- Prioritize the uploaded document context.
-- Never claim that something is written in a PDF unless
-  the supplied context supports that claim.
-- If the context is incomplete, explain what is missing.
-- Separate general knowledge from document-based information.
-- Do not repeat the entire document unnecessarily.
+==================================================
+FINAL INSTRUCTIONS
+==================================================
 
-YOUR ANSWER:
+1. Answer the latest question directly.
+2. Understand follow-up questions using conversation history.
+3. Keep the answer relevant to the user's question.
+4. Use simple and understandable English.
+5. Use headings and bullet points when appropriate.
+6. Use tables for comparisons when useful.
+7. Avoid unnecessary repetition.
+8. Do not invent facts or document references.
+9. Return only the answer, without discussing these instructions.
 """
 
     return prompt
 
 
-# --------------------------------------------------
-# ASK GEMINI
-# --------------------------------------------------
+# ==================================================
+# GEMINI AI QUESTION ANSWERING
+# ==================================================
 
 def ask_gemini(question, context="", history=None):
-    """
-    Send a question and document context to Gemini.
-
-    Returns a text answer.
-    """
 
     if not question or not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    if not API_KEY or client is None:
-        raise RuntimeError(
-            "GEMINI_API_KEY is missing. "
-            "Please add it to your project's .env file."
-        )
+    client = get_gemini_client()
+    model_name = get_model_name()
 
     prompt = create_prompt(
         question=question,
@@ -164,62 +202,84 @@ def ask_gemini(question, context="", history=None):
         history=history
     )
 
-    max_attempts = 3
-
-    for attempt in range(max_attempts):
+    # Retry temporary server and rate-limit errors.
+    for attempt in range(3):
 
         try:
 
+            logger.info(
+                "Sending question to Gemini model: %s",
+                model_name
+            )
+
             response = client.models.generate_content(
-                model=MODEL_NAME,
+                model=model_name,
                 contents=prompt
             )
 
             answer = response.text
 
-            if not answer:
+            if not answer or not answer.strip():
                 raise RuntimeError(
-                    "Gemini returned an empty response."
+                    "Gemini returned an empty answer."
                 )
+
+            logger.info("Gemini generated an answer successfully.")
 
             return answer.strip()
 
         except Exception as error:
 
-            print(
-                f"Gemini API attempt {attempt + 1} failed: {error}"
+            error_text = str(error)
+
+            temporary_error_codes = [
+                "429",
+                "500",
+                "502",
+                "503",
+                "504"
+            ]
+
+            is_temporary_error = any(
+                code in error_text
+                for code in temporary_error_codes
             )
 
-            if attempt == max_attempts - 1:
-                raise RuntimeError(
-                    f"Gemini API request failed: {str(error)}"
+            if is_temporary_error and attempt < 2:
+
+                wait_seconds = 2 ** (attempt + 1)
+
+                logger.warning(
+                    "Temporary Gemini error. Retrying in %s seconds.",
+                    wait_seconds
                 )
 
-            time.sleep(2 ** attempt)
+                time.sleep(wait_seconds)
+                continue
 
-    raise RuntimeError("Unable to generate an answer.")
+            logger.exception("Gemini API request failed.")
 
+            if "401" in error_text or "403" in error_text:
+                raise RuntimeError(
+                    "Gemini authentication failed. "
+                    "Check the API key and its API permissions."
+                ) from error
 
-# --------------------------------------------------
-# TEST GEMINI CONNECTION
-# --------------------------------------------------
+            if "429" in error_text:
+                raise RuntimeError(
+                    "Gemini request limit reached. Please try again later."
+                ) from error
 
-def test_gemini_connection():
-    """Check whether Gemini API is responding."""
+            if "404" in error_text:
+                raise RuntimeError(
+                    f"Gemini model '{model_name}' was not found "
+                    "or is unavailable to this API key."
+                ) from error
 
-    if not API_KEY or client is None:
-        return False
+            raise RuntimeError(
+                f"Gemini API request failed: {error}"
+            ) from error
 
-    try:
-
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents="Reply with: Cognitra AI connection successful."
-        )
-
-        return bool(response.text)
-
-    except Exception as error:
-
-        print(f"Gemini connection test failed: {error}")
-        return False
+    raise RuntimeError(
+        "Gemini could not generate an answer after multiple attempts."
+    )

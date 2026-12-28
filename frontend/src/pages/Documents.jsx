@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import {
@@ -13,13 +12,7 @@ import {
 } from 'lucide-react'
 import './Documents.css'
 
-const API = 'http://127.0.0.1:8000'
-
-const authConfig = () => ({
-  headers: {
-    Authorization: `Bearer ${localStorage.getItem('cognitra_token')}`
-  }
-})
+const API = 'http://127.0.0.1:8001'
 
 function Documents() {
   const [files, setFiles] = useState([])
@@ -30,19 +23,17 @@ function Documents() {
 
   const fileRef = useRef(null)
 
+  // Load uploaded documents
   const loadDocuments = async () => {
     try {
-      const response = await axios.get(
-        `${API}/documents`,
-        authConfig()
-      )
+      const response = await axios.get(`${API}/documents`)
 
       setFiles(response.data.documents || [])
       setError('')
     } catch (err) {
       setError(
         err.response?.data?.detail ||
-        'Unable to load documents. Please check your login and backend.'
+        'Unable to load documents. Please check your backend.'
       )
     }
   }
@@ -51,6 +42,7 @@ function Documents() {
     loadDocuments()
   }, [])
 
+  // Upload PDF
   const uploadFile = async (file) => {
     if (!file) return
 
@@ -66,19 +58,14 @@ function Documents() {
     setError('')
 
     try {
-      await axios.post(
-  `${API}/upload`,
-  formData,
-  authConfig()
-)
+      await axios.post(`${API}/upload`, formData)
 
       await loadDocuments()
-
     } catch (err) {
       setError(
         err.response?.data?.detail ||
         err.message ||
-        'Upload failed. Check your backend.'
+        'PDF upload failed.'
       )
     } finally {
       setLoading(false)
@@ -89,6 +76,7 @@ function Documents() {
     }
   }
 
+  // Download PDF
   const downloadFile = async (file) => {
     setDownloadingId(file.id)
     setError('')
@@ -96,10 +84,7 @@ function Documents() {
     try {
       const response = await axios.get(
         `${API}/documents/${file.id}/download`,
-        {
-          ...authConfig(),
-          responseType: 'blob'
-        }
+        { responseType: 'blob' }
       )
 
       const blob = new Blob([response.data], {
@@ -117,17 +102,17 @@ function Documents() {
       document.body.removeChild(link)
 
       window.URL.revokeObjectURL(url)
-
     } catch (err) {
       setError(
         err.response?.data?.detail ||
-        'Unable to download PDF. Please try again.'
+        'Unable to download PDF.'
       )
     } finally {
       setDownloadingId(null)
     }
   }
 
+  // Delete PDF
   const deleteFile = async (id) => {
     const confirmed = window.confirm(
       'Are you sure you want to delete this document?'
@@ -136,13 +121,8 @@ function Documents() {
     if (!confirmed) return
 
     try {
-      await axios.delete(
-        `${API}/documents/${id}`,
-        authConfig()
-      )
-
+      await axios.delete(`${API}/documents/${id}`)
       await loadDocuments()
-
     } catch (err) {
       setError(
         err.response?.data?.detail ||
@@ -151,6 +131,7 @@ function Documents() {
     }
   }
 
+  // Filter documents
   const filteredFiles = files.filter(file =>
     (file.filename || '')
       .toLowerCase()
@@ -236,8 +217,9 @@ function Documents() {
 
               <div className="document-info">
                 <strong>{file.filename}</strong>
+
                 <span>
-                  {file.upload_date || 'Uploaded document'}
+                  {file.upload_date || file.uploaded_at || 'Uploaded document'}
                 </span>
               </div>
 

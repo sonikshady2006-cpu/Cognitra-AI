@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 import axios from 'axios'
 import ReactMarkdown from 'react-markdown'
@@ -10,17 +9,7 @@ import {
 } from 'lucide-react'
 import './Chat.css'
 
-const API = 'http://127.0.0.1:8000'
-
-const authConfig = () => {
-  const token = localStorage.getItem('cognitra_token')
-
-  return {
-    headers: {
-      Authorization: `Bearer ${token}`
-    }
-  }
-}
+const API = 'http://127.0.0.1:8001'
 
 function Chat() {
   const [question, setQuestion] = useState('')
@@ -30,12 +19,10 @@ function Chat() {
   const [loading, setLoading] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(true)
 
+  // Load saved conversations
   const loadConversations = async () => {
     try {
-      const response = await axios.get(
-        `${API}/conversations`,
-        authConfig()
-      )
+      const response = await axios.get(`${API}/conversations`)
       setConversations(response.data.conversations || [])
     } catch (error) {
       console.error('Unable to load chat history:', error)
@@ -46,19 +33,20 @@ function Chat() {
     loadConversations()
   }, [])
 
+  // Start a new chat
   const startNewChat = () => {
     setConversationId(null)
     setMessages([])
     setQuestion('')
   }
 
+  // Open an existing conversation
   const openConversation = async (id) => {
     if (loading) return
 
     try {
       const response = await axios.get(
-        `${API}/conversations/${id}`,
-        authConfig()
+        `${API}/conversations/${id}`
       )
 
       setConversationId(id)
@@ -70,6 +58,7 @@ function Chat() {
     }
   }
 
+  // Delete conversation
   const deleteConversation = async (id) => {
     if (loading) return
 
@@ -80,10 +69,7 @@ function Chat() {
     if (!confirmed) return
 
     try {
-      await axios.delete(
-        `${API}/conversations/${id}`,
-        authConfig()
-      )
+      await axios.delete(`${API}/conversations/${id}`)
 
       setConversations(prev =>
         prev.filter(item => item.id !== id)
@@ -98,6 +84,7 @@ function Chat() {
     }
   }
 
+  // Send question to Gemini AI
   const sendMessage = async (text = question) => {
     if (!text.trim() || loading) return
 
@@ -117,8 +104,7 @@ function Chat() {
         {
           question: userQuestion,
           conversation_id: conversationId
-        },
-        authConfig()
+        }
       )
 
       const answer =
@@ -127,8 +113,7 @@ function Chat() {
         response.data.message ||
         'No answer was returned.'
 
-      const returnedId = response.data.conversation_id
-      setConversationId(returnedId)
+      setConversationId(response.data.conversation_id)
 
       setMessages(prev => [
         ...prev,
@@ -161,11 +146,13 @@ function Chat() {
 
   return (
     <div className="chat-page">
+
       <div className="chat-heading">
         <div>
           <span className="chat-eyebrow">
             <Sparkles size={15} /> COGNITRA INTELLIGENCE
           </span>
+
           <h1>AI Assistant</h1>
           <p>Your conversations are saved automatically.</p>
         </div>
@@ -180,10 +167,14 @@ function Chat() {
       </div>
 
       <div className="chat-layout">
+
         {historyOpen && (
           <aside className="chat-history">
+
             <div className="history-heading">
-              <h3><History size={16} /> Chat History</h3>
+              <h3>
+                <History size={16} /> Chat History
+              </h3>
 
               <button
                 className="history-refresh"
@@ -195,11 +186,15 @@ function Chat() {
             </div>
 
             <div className="history-list">
+
               {conversations.length === 0 ? (
+
                 <p className="history-empty">
                   Your saved conversations will appear here.
                 </p>
+
               ) : (
+
                 conversations.map(item => (
                   <div
                     key={item.id}
@@ -227,12 +222,15 @@ function Chat() {
                     </button>
                   </div>
                 ))
+
               )}
+
             </div>
           </aside>
         )}
 
         <section className="chat-main">
+
           <button
             className="history-toggle"
             onClick={() => setHistoryOpen(prev => !prev)}
@@ -245,13 +243,17 @@ function Chat() {
           </button>
 
           <div className="chat-window">
+
             {messages.length === 0 ? (
+
               <div className="chat-welcome">
+
                 <div className="chat-logo">
                   <Sparkles size={32} />
                 </div>
 
                 <h2>What would you like to know?</h2>
+
                 <p>
                   Ask questions about your uploaded documents.
                   Cognitra AI will help you find answers.
@@ -273,9 +275,13 @@ function Chat() {
                     </button>
                   ))}
                 </div>
+
               </div>
+
             ) : (
+
               <div className="messages-list">
+
                 {messages.map((message, index) => (
                   <div
                     key={message.id || index}
@@ -289,8 +295,12 @@ function Chat() {
                     </div>
 
                     <div className="message-content">
+
                       <strong>
-                        {message.role === 'user' ? 'You' : 'Cognitra AI'}
+                        {message.role === 'user'
+                          ? 'You'
+                          : 'Cognitra AI'
+                        }
                       </strong>
 
                       <div
@@ -302,31 +312,39 @@ function Chat() {
                           {message.content || ''}
                         </ReactMarkdown>
                       </div>
+
                     </div>
                   </div>
                 ))}
 
                 {loading && (
                   <div className="message assistant">
+
                     <div className="message-avatar">
                       <Sparkles size={18} />
                     </div>
 
                     <div className="message-content">
                       <strong>Cognitra AI</strong>
+
                       <p className="typing">
                         <LoaderCircle size={16} />
                         Thinking and searching your knowledge...
                       </p>
                     </div>
+
                   </div>
                 )}
+
               </div>
             )}
+
           </div>
 
           <div className="chat-input-area">
+
             <div className="chat-input-box">
+
               <textarea
                 value={question}
                 onChange={e => setQuestion(e.target.value)}
@@ -341,7 +359,10 @@ function Chat() {
               />
 
               <div className="input-bottom">
-                <span><FileText size={14} /> Document-based AI</span>
+
+                <span>
+                  <FileText size={14} /> Document-based AI
+                </span>
 
                 <button
                   onClick={() => sendMessage()}
@@ -351,13 +372,16 @@ function Chat() {
                   <Send size={17} />
                   Send
                 </button>
+
               </div>
             </div>
 
             <p className="chat-disclaimer">
               Your conversations are saved automatically.
             </p>
+
           </div>
+
         </section>
       </div>
     </div>

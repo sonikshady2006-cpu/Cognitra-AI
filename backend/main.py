@@ -1,39 +1,17 @@
-
 import os
-import re
 import uuid
 import hashlib
-import secrets
 import logging
-import smtplib
-import ssl
 
 from pathlib import Path
-from email.message import EmailMessage
 
-import bcrypt
-
-from fastapi import (
-    FastAPI,
-    UploadFile,
-    File,
-    HTTPException,
-    Header,
-    Depends
-)
+from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-
 from dotenv import load_dotenv
 
 from services.database_service import (
-    register_user,
-    get_user_by_email,
-    get_user_by_token,
-    save_user_session,
-    delete_user_session,
-    get_user_by_id,
     save_document,
     get_all_documents,
     get_document_by_id,
@@ -54,8 +32,7 @@ from services.document_processor import (
 
 from services.vector_service import (
     store_chunks,
-    search_chunks,
-    delete_document_chunks
+    search_chunks
 )
 
 from services.gemini_service import ask_gemini
@@ -78,22 +55,30 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_SIZE = 20 * 1024 * 1024
 
+# Existing workspace owner ID.
+# Do not change this to another ID.
+WORKSPACE_USER_ID = 2
+
+
 app = FastAPI(
     title="Cognitra AI",
     description="AI-Powered Digital Memory Assistant Using RAG",
     version="2.0"
 )
 
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-    "http://localhost:5173",
-    "http://localhost:5174",
-    "http://localhost:5175",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:5174",
-    "http://127.0.0.1:5175"
-],
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:5175",
+        "http://localhost:5176",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+        "http://127.0.0.1:5175",
+        "http://127.0.0.1:5176"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]
@@ -103,17 +88,6 @@ app.add_middleware(
 # ==================================================
 # REQUEST MODELS
 # ==================================================
-
-class RegisterRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    email: str = Field(min_length=5, max_length=254)
-    password: str = Field(min_length=8, max_length=72)
-
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str = Field(min_length=1, max_length=72)
-
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=10000)
@@ -125,105 +99,11 @@ class ConversationRequest(BaseModel):
 
 
 # ==================================================
-# EMAIL CONFIRMATION
-# ==================================================
-
-def send_registration_email(recipient_email, recipient_name):
-
-    sender_email = os.getenv("EMAIL_ADDRESS", "").strip()
-
-    app_password = os.getenv(
-        "EMAIL_APP_PASSWORD", ""
-    ).replace(" ", "").strip()
-
-    if not sender_email or not app_password:
-        logger.warning(
-            "Email settings are missing. Registration email skipped."
-        )
-        return False
-
-    message = EmailMessage()
-
-    message["Subject"] = "Welcome to Cognitra AI!"
-    message["From"] = sender_email
-    message["To"] = recipient_email
-
-    message.set_content(
-        f"""
-Hello {recipient_name},
-
-Your account has been successfully registered with Cognitra AI.
-
-You can now log in and use your personal AI workspace.
-
-Thank you,
-Cognitra AI Team
-"""
-    )
-
-    try:
-        context = ssl.create_default_context()
-
-        with smtplib.SMTP(
-            "smtp.gmail.com",
-            587,
-            timeout=20
-        ) as server:
-
-            server.ehlo()
-            server.starttls(context=context)
-            server.ehlo()
-
-            server.login(sender_email, app_password)
-            server.send_message(message)
-
-        return True
-
-    except Exception:
-        logger.exception("Registration email could not be sent.")
-        return False
-
-
-# ==================================================
-# AUTHENTICATION
-# ==================================================
-
-def require_user(
-    authorization: str | None = Header(default=None)
-):
-
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=401,
-            detail="Please log in to continue."
-        )
-
-    token = authorization.split(" ", 1)[1].strip()
-
-    if not token:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid session."
-        )
-
-    user = get_user_by_token(token)
-
-    if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="Session expired. Please log in again."
-        )
-
-    return user
-
-
-# ==================================================
 # HOME
 # ==================================================
 
 @app.get("/")
 def home():
-
     return {
         "message": "Welcome to Cognitra AI!",
         "status": "Backend is running"
@@ -232,187 +112,9 @@ def home():
 
 @app.get("/health")
 def health():
-
     return {
         "status": "healthy",
         "application": "Cognitra AI"
-    }
-
-
-# ==================================================
-# REGISTRATION
-# ==================================================
-
-@app.post("/register")
-def register(request: RegisterRequest):
-
-    name = request.name.strip()
-    email = request.email.strip().lower()
-
-    if not name:
-        raise HTTPException(
-            status_code=400,
-            detail="Please enter your name."
-        )
-
-    if not re.fullmatch(
-        r"^[^\s@]+@[^\s@]+\.[^\s@]+$",
-        email
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail="Please enter a valid email address."
-        )
-
-    if get_user_by_email(email):
-        raise HTTPException(
-            status_code=409,
-            detail="This email is already registered."
-        )
-
-    password_hash = bcrypt.hashpw(
-        request.password.encode("utf-8"),
-        bcrypt.gensalt()
-    ).decode("utf-8")
-
-    try:
-
-        user_id = register_user(
-            name,
-            email,
-            password_hash
-        )
-
-        if not user_id:
-            raise HTTPException(
-                status_code=409,
-                detail="This email is already registered."
-            )
-
-    except HTTPException:
-        raise
-
-    except Exception:
-        logger.exception("Registration failed.")
-
-        raise HTTPException(
-            status_code=500,
-            detail="Account registration failed."
-        )
-
-    email_sent = send_registration_email(email, name)
-
-    return {
-        "message": (
-            "Registration successful. Confirmation email sent."
-            if email_sent
-            else
-            "Account created. Confirmation email could not be sent."
-        ),
-        "email_sent": email_sent,
-        "user": {
-            "id": user_id,
-            "name": name,
-            "email": email
-        }
-    }
-
-
-# ==================================================
-# LOGIN
-# ==================================================
-
-@app.post("/login")
-def login(request: LoginRequest):
-
-    email = request.email.strip().lower()
-
-    user = get_user_by_email(email)
-
-    if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid email or password."
-        )
-
-    password_correct = bcrypt.checkpw(
-        request.password.encode("utf-8"),
-        user["password_hash"].encode("utf-8")
-    )
-
-    if not password_correct:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid email or password."
-        )
-
-    token = secrets.token_urlsafe(32)
-
-    save_user_session(
-        user["id"],
-        token
-    )
-
-    return {
-        "message": "Login successful",
-        "token": token,
-        "user": {
-            "id": user["id"],
-            "name": user["name"],
-            "email": user["email"]
-        }
-    }
-
-
-# ==================================================
-# CURRENT USER / SETTINGS
-# ==================================================
-
-@app.get("/auth/me")
-def current_user(user: dict = Depends(require_user)):
-
-    profile = get_user_by_id(user["id"])
-
-    if not profile:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found."
-        )
-
-    return {
-        "user": profile
-    }
-
-
-@app.get("/profile")
-def get_profile(user: dict = Depends(require_user)):
-
-    return {
-        "user": get_user_by_id(user["id"])
-    }
-
-
-# ==================================================
-# LOGOUT
-# ==================================================
-
-@app.post("/logout")
-def logout(
-    authorization: str | None = Header(default=None)
-):
-
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=401,
-            detail="Not authenticated."
-        )
-
-    token = authorization.split(" ", 1)[1].strip()
-
-    delete_user_session(token)
-
-    return {
-        "message": "Logged out successfully."
     }
 
 
@@ -421,16 +123,12 @@ def logout(
 # ==================================================
 
 @app.post("/upload")
-async def upload_document(
-    file: UploadFile = File(...),
-    user: dict = Depends(require_user)
-):
+async def upload_document(file: UploadFile = File(...)):
 
-    user_id = user["id"]
+    user_id = WORKSPACE_USER_ID
     file_path = None
 
     try:
-
         if not file.filename:
             raise HTTPException(
                 status_code=400,
@@ -465,14 +163,9 @@ async def upload_document(
                 detail="Invalid PDF file."
             )
 
-        file_hash = hashlib.sha256(
-            file_content
-        ).hexdigest()
+        file_hash = hashlib.sha256(file_content).hexdigest()
 
-        existing = get_document_by_hash(
-            file_hash,
-            user_id
-        )
+        existing = get_document_by_hash(file_hash, user_id)
 
         if existing:
             raise HTTPException(
@@ -480,10 +173,7 @@ async def upload_document(
                 detail="This PDF is already uploaded."
             )
 
-        safe_filename = (
-            f"{uuid.uuid4().hex}_{original_filename}"
-        )
-
+        safe_filename = f"{uuid.uuid4().hex}_{original_filename}"
         file_path = UPLOAD_DIR / safe_filename
 
         with open(file_path, "wb") as output_file:
@@ -500,7 +190,6 @@ async def upload_document(
         total_chunks = 0
 
         for page in pages:
-
             page_text = page.get("text", "")
 
             if not page_text.strip():
@@ -509,7 +198,6 @@ async def upload_document(
             chunks = split_text_into_chunks(page_text)
 
             if chunks:
-
                 store_chunks(
                     chunks,
                     original_filename,
@@ -541,14 +229,11 @@ async def upload_document(
         }
 
     except HTTPException:
-
         if file_path and file_path.exists():
             file_path.unlink()
-
         raise
 
     except Exception:
-
         logger.exception("PDF upload failed.")
 
         if file_path and file_path.exists():
@@ -568,9 +253,9 @@ async def upload_document(
 # ==================================================
 
 @app.get("/documents")
-def list_documents(user: dict = Depends(require_user)):
+def list_documents():
 
-    documents = get_all_documents(user["id"])
+    documents = get_all_documents(WORKSPACE_USER_ID)
 
     return {
         "documents": documents,
@@ -583,14 +268,11 @@ def list_documents(user: dict = Depends(require_user)):
 # ==================================================
 
 @app.get("/documents/{document_id}/download")
-def download_document(
-    document_id: int,
-    user: dict = Depends(require_user)
-):
+def download_document(document_id: int):
 
     document = get_document_by_id(
         document_id,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     if not document:
@@ -619,14 +301,11 @@ def download_document(
 # ==================================================
 
 @app.delete("/documents/{document_id}")
-def remove_document(
-    document_id: int,
-    user: dict = Depends(require_user)
-):
+def remove_document(document_id: int):
 
     document = get_document_by_id(
         document_id,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     if not document:
@@ -637,7 +316,7 @@ def remove_document(
 
     success = delete_document(
         document_id,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     if not success:
@@ -664,16 +343,13 @@ def remove_document(
 # ==================================================
 
 @app.post("/conversations")
-def new_conversation(
-    request: ConversationRequest,
-    user: dict = Depends(require_user)
-):
+def new_conversation(request: ConversationRequest):
 
     title = request.title.strip() or "New Chat"
 
     conversation_id = create_conversation(
         title,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     return {
@@ -687,9 +363,9 @@ def new_conversation(
 # ==================================================
 
 @app.get("/conversations")
-def list_conversations(user: dict = Depends(require_user)):
+def list_conversations():
 
-    conversations = get_all_conversations(user["id"])
+    conversations = get_all_conversations(WORKSPACE_USER_ID)
 
     return {
         "conversations": conversations,
@@ -702,14 +378,11 @@ def list_conversations(user: dict = Depends(require_user)):
 # ==================================================
 
 @app.get("/conversations/{conversation_id}")
-def get_conversation(
-    conversation_id: int,
-    user: dict = Depends(require_user)
-):
+def get_conversation(conversation_id: int):
 
     conversation = get_conversation_by_id(
         conversation_id,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     if not conversation:
@@ -720,7 +393,7 @@ def get_conversation(
 
     messages = get_conversation_messages(
         conversation_id,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     return {
@@ -734,14 +407,11 @@ def get_conversation(
 # ==================================================
 
 @app.delete("/conversations/{conversation_id}")
-def remove_conversation(
-    conversation_id: int,
-    user: dict = Depends(require_user)
-):
+def remove_conversation(conversation_id: int):
 
     success = delete_conversation(
         conversation_id,
-        user["id"]
+        WORKSPACE_USER_ID
     )
 
     if not success:
@@ -760,12 +430,9 @@ def remove_conversation(
 # ==================================================
 
 @app.post("/ask")
-def ask_question(
-    request: AskRequest,
-    user: dict = Depends(require_user)
-):
+def ask_question(request: AskRequest):
 
-    user_id = user["id"]
+    user_id = WORKSPACE_USER_ID
     question = request.question.strip()
 
     if not question:
@@ -777,14 +444,11 @@ def ask_question(
     conversation_id = request.conversation_id
 
     if conversation_id is None:
-
         conversation_id = create_conversation(
             question[:60],
             user_id
         )
-
     else:
-
         conversation = get_conversation_by_id(
             conversation_id,
             user_id
@@ -809,39 +473,40 @@ def ask_question(
     )
 
     try:
-
-        # Search the logged-in user's uploaded PDF chunks.
         results = search_chunks(
             question,
             user_id,
             limit=5
-        )
+        ) or []
+
+        # Only use PDF context when the best match
+        # passes the relevance threshold.
+        relevance_threshold = 0.55
+
+        relevant_results = [
+            result for result in results
+            if result.get("score", 0) >= relevance_threshold
+        ]
 
         context_parts = []
         sources = []
         seen_sources = set()
 
-        for result in results:
+        for result in relevant_results:
 
             document_name = result["document_name"]
             page_number = result["page_number"]
             chunk_text = result["chunk_text"]
 
             context_parts.append(
-                f"""
-Document: {document_name}
-Page: {page_number}
-Content: {chunk_text}
-"""
+                f"Document: {document_name}\n"
+                f"Page: {page_number}\n"
+                f"Content: {chunk_text}"
             )
 
-            source_key = (
-                document_name,
-                page_number
-            )
+            source_key = (document_name, page_number)
 
             if source_key not in seen_sources:
-
                 seen_sources.add(source_key)
 
                 sources.append({
@@ -851,7 +516,6 @@ Content: {chunk_text}
 
         context = "\n\n".join(context_parts)
 
-        # Gemini uses PDF context when relevant information exists.
         answer = ask_gemini(
             question=question,
             context=context,
@@ -873,7 +537,6 @@ Content: {chunk_text}
         }
 
     except Exception:
-
         logger.exception("AI question answering failed.")
 
         raise HTTPException(
